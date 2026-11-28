@@ -199,7 +199,10 @@ async function setOrderStageApi(req, body) {
     const m = stageMail(rec, st);
     try { viaCustomer = await sendMail(c.email, m.subject, m.text, false); console.log(`[order ${id}] stage ${st} mail via ${viaCustomer}`); } catch (e) { console.error(`[order ${id}] stage mail failed:`, e.message); }
   }
-  return { status: 200, body: { ok: true, id, stage: st, mail: { customer: viaCustomer } } };
+  let viaAdmin = null;
+  const inv = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 400000) : null;
+  viaAdmin = await notifyAdminStage(rec, st, inv);
+  return { status: 200, body: { ok: true, id, stage: st, mail: { customer: viaCustomer, admin: viaAdmin } } };
 }
 async function cancelOrderApi(req, body) {
   if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
@@ -213,7 +216,27 @@ async function cancelOrderApi(req, body) {
     const m = stageMail(rec, "cancelled");
     try { viaCustomer = await sendMail(c.email, m.subject, m.text, false); console.log(`[order ${id}] cancel mail via ${viaCustomer}`); } catch (e) { console.error(`[order ${id}] cancel mail failed:`, e.message); }
   }
-  return { status: 200, body: { ok: true, id, stage: "cancelled", mail: { customer: viaCustomer } } };
+  let viaAdmin = null;
+  const inv = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 400000) : null;
+  viaAdmin = await notifyAdminStage(rec, "cancelled", inv);
+  return { status: 200, body: { ok: true, id, stage: "cancelled", mail: { customer: viaCustomer, admin: viaAdmin } } };
+}
+async function notifyAdminStage(rec, st, invoiceHtml) {
+  const NL = String.fromCharCode(10);
+  const c = rec.customer || {};
+  const id = cleanStr(rec.id, 40);
+  const items = (Array.isArray(rec.items) ? rec.items : []).map((x) => cleanStr(x.name, 120) + " x" + Math.max(1, Number(x.qty) || 1)).join(", ");
+  const subj = { confirmed: "Payment Confirmed", dispatched: "Order Dispatched", delivered: "Order Delivered", cancelled: "Order Cancelled" }[st] || st;
+  const text = ["Order " + id + " — " + subj, "", "Customer: " + cleanStr(c.name, 80), "Phone: " + cleanStr(c.phone, 20), "Email: " + cleanStr(c.email, 120), "Address: " + cleanStr(c.address, 300) + ", " + cleanStr(c.city, 80) + " " + cleanStr(c.pin, 10), "Items: " + items, "Total: " + String(Number(rec.total) || 0), "Status: " + subj, "", "Poora bill (screenshot ke saath) is mail ke saath attached HTML me hai."].join(NL);
+  try { const via = await sendMail(ADMIN_EMAIL, `Nai Kala — Order ${id}: ${subj} (Admin Copy)`, text, true, invoiceHtml || ""); console.log(`[order ${id}] admin stage ${st} mail via ${via}`); return via; } catch (e) { console.error(`[order ${id}] admin stage mail failed:`, e.message); return null; }
+}
+async function deleteOrderApi(req, body) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const id = cleanStr(body.id, 40);
+  const idx = serverOrders.findIndex((x) => x.id === id);
+  if (idx < 0) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
+  serverOrders.splice(idx, 1); persistOrders();
+  return { status: 200, body: { ok: true, id } };
 }
 async function handleOrder(body) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
@@ -295,8 +318,9 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, verifyOtp(await readBody(req, 2000)));
       if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 1000000)));
-      if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, await readBody(req, 2000)));
-      if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, await readBody(req, 2000)));
+      if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, await readBody(req, 1000000)));
+      if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, await readBody(req, 1000000)));
+      if (url.pathname === "/api/order/delete") return sendJson(res, await deleteOrderApi(req, await readBody(req, 2000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }

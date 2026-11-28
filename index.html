@@ -1410,7 +1410,7 @@ function performCancelO(id){
     else if(typeof adminV3==="function"){adminV3();const tb=document.querySelector(".tabs");if(tb&&typeof tabsHTML==="function")tb.innerHTML=tabsHTML()}
     else admin();
   }
-  try{const tok=window.nkAdminToken?window.nkAdminToken():"";if(tok){fetch("/api/order/cancel",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).catch(function(){return null}).then(function(d){if(d&&d.ok){toast2("Order "+id+" cancelled · customer ko cancel mail bheji ✓")}else{toast2("Cancel ho gaya · server mail nahi gayi — dobara try karein")}})}else{openMailModal(m,"Order Cancellation Email — "+o.id)}}catch(_){}
+  try{const tok=window.nkAdminToken?window.nkAdminToken():"";if(tok){fetch("/api/order/cancel",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({id:id,invoiceHtml:adminBillHTML(o)})}).then(function(r){return r.json()}).catch(function(){return null}).then(function(d){if(d&&d.ok){toast2("Order "+id+" cancelled · customer ko cancel mail bheji ✓")}else{toast2("Cancel ho gaya · server mail nahi gayi — dobara try karein")}})}else{openMailModal(m,"Order Cancellation Email — "+o.id)}}catch(_){}
 }
 function cancelO(id){
   const o=A.orders.find(x=>x.id==id);if(!o)return;
@@ -1443,7 +1443,7 @@ function deleteOrder(id){
   if(Array.isArray(A.sheet))A.sheet=A.sheet.filter(r=>r.id!==id);
   if(typeof lastO!=="undefined"&&lastO&&lastO.id===id)lastO=A.orders[0]||null;
   save();
-  toast2("🗑 Order "+id+" admin se delete ho gaya ✓");
+  toast2("🗑 Order "+id+" admin se delete ho gaya ✓");   try{const tok=window.nkAdminToken?window.nkAdminToken():"";if(tok){fetch("/api/order/delete",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).catch(function(){return null}).then(function(d){if(!(d&&d.ok)){toast2("Delete ho gaya (is browser me) · server se nahi hata — dobara try karein")}})}}catch(_){}
   if((location.hash||"").startsWith("#/admin")){
     if(typeof tab!=="undefined"&&tab==="wholesalers"&&typeof whPartners==="function")whPartners();
     else if(typeof adminV3==="function"){adminV3();const tb=document.querySelector(".tabs");if(tb&&typeof tabsHTML==="function")tb.innerHTML=tabsHTML()}
@@ -2044,7 +2044,7 @@ function setOrderStage(id,st){
       }
     }
   }
-  try{const tok=window.nkAdminToken?window.nkAdminToken():"";if(tok&&st!=="placed"){fetch("/api/order/stage",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({id:id,stage:st})}).then(function(r){return r.json()}).catch(function(){return null}).then(function(d){if(d&&d.ok){toast2(mailLabels[st]?mailLabels[st]+" ✓ · customer ko mail bheji":"Order status: "+st)}else{toast2("Stage save ho gaya · server mail nahi gayi — dobara try karein")}})}else if(!tok&&mailObj&&(st==="confirmed"||st==="dispatched")){openMailModal(mailObj,mailLabels[st]+" Email — "+o.id)}}catch(_){}
+  try{const tok=window.nkAdminToken?window.nkAdminToken():"";if(tok&&st!=="placed"){fetch("/api/order/stage",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({id:id,stage:st,invoiceHtml:adminBillHTML(o)})}).then(function(r){return r.json()}).catch(function(){return null}).then(function(d){if(d&&d.ok){toast2(mailLabels[st]?mailLabels[st]+" ✓ · customer ko mail bheji":"Order status: "+st)}else{toast2("Stage save ho gaya · server mail nahi gayi — dobara try karein")}})}else if(!tok&&mailObj&&(st==="confirmed"||st==="dispatched")){openMailModal(mailObj,mailLabels[st]+" Email — "+o.id)}}catch(_){}
 }
 
 /* Override 3-dot drawer menu to lock OFF sections & include Wholesaler / Retailer ON/OFF */
