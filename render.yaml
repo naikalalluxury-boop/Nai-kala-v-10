@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: nai-kala-v10
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.mjs
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: ADMIN_EMAIL
+        value: naikalalluxury@gmail.com
+      - key: CONTACT_EMAIL
+        value: adminnaikala8@gmail.com
+      - key: RESEND_API_KEY
+        sync: false

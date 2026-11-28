@@ -1,0 +1,1 @@
+{"dependencies":{"nodemailer":"^6.9.8"},"description":"Nai Kala Preview v10 — single-file site served by a Node server with real email OTP.","engines":{"node":">=18"},"main":"server.mjs","name":"nai-kala-v10-server","scripts":{"start":"node server.mjs"},"type":"module","version":"1.0.0"}
