@@ -153,7 +153,7 @@ function storeOrder(o) {
   if (!o || !o.id) return false;
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = (o.customer && typeof o.customer === "object") ? o.customer : {};
-  serverOrders.push({ id: cleanStr(o.id, 40), date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x) => ({ name: cleanStr(x.name, 120), qty: Math.max(1, Number(x.qty) || 1), price: Number(x.price) || 0 })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10) }, receivedAt: new Date().toISOString() });
+  serverOrders.push({ id: cleanStr(o.id, 40), date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: cleanStr(o.stage, 20), tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: cleanStr(o.shot, 250000), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x) => ({ name: cleanStr(x.name, 120), qty: Math.max(1, Number(x.qty) || 1), price: Number(x.price) || 0 })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10) }, receivedAt: new Date().toISOString() });
   if (serverOrders.length > 1000) serverOrders.splice(0, serverOrders.length - 1000);
   persistOrders();
   return true;
@@ -168,7 +168,8 @@ async function handleOrder(body) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
   if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
   storeOrder(o);
-  const invoiceHtml = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 150000) : "";
+  const invoiceHtml = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 400000) : "";
+  const customerInvoiceHtml = typeof body.customerInvoiceHtml === "string" ? body.customerInvoiceHtml.slice(0, 400000) : "";
   const lines = [];
   lines.push("Nai Kala — New Order " + cleanStr(o.id, 40));
   lines.push("Total: " + String(Number(o.total) || 0));
@@ -183,13 +184,37 @@ async function handleOrder(body) {
   lines.push(`Customer: ${cleanStr(c.name, 80)} · ${cleanStr(c.phone, 20)} · ${cleanStr(c.email, 200)}`);
   lines.push(`Address: ${cleanStr(c.address, 300)}, ${cleanStr(c.city, 80)} ${cleanStr(c.pin, 10)}`);
   lines.push(`Date: ${cleanStr(o.date, 40) || new Date().toISOString()}`);
+  let viaAdmin = null, viaCustomer = null;
+  const NL = String.fromCharCode(10);
   try {
-    const via = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join("\n"), true, invoiceHtml);
-    console.log(`[order ${cleanStr(o.id, 40)}] mail via ${via}`);
+    viaAdmin = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join(NL), true, invoiceHtml);
+    console.log(`[order ${cleanStr(o.id, 40)}] mail via ${viaAdmin}`);
   } catch (e) {
     console.error(`[order ${cleanStr(o.id, 40)}] mail failed:`, e.message);
   }
-  return { status: 200, body: { ok: true } };
+  if (c.email && EMAIL_RE.test(c.email)) {
+    const clines = [];
+    clines.push("Namaste " + (cleanStr(c.name, 80) || "customer") + ",");
+    clines.push("");
+    clines.push("Aapka order " + cleanStr(o.id, 40) + " confirm ho gaya hai — payment mil gayi hai.");
+    clines.push("Total: " + String(Number(o.total) || 0));
+    if (o.utr) clines.push("UTR: " + cleanStr(o.utr, 40));
+    clines.push("");
+    (Array.isArray(o.items) ? o.items : []).slice(0, 50).forEach((x) => { clines.push("- " + cleanStr(x.name, 120) + " x" + Math.max(1, Number(x.qty) || 1)); });
+    clines.push("");
+    clines.push("Deliver to: " + cleanStr(c.address, 300) + ", " + cleanStr(c.city, 80) + " " + cleanStr(c.pin, 10));
+    clines.push("Aapka invoice is mail ke saath hai. Track Order ke liye site par apna Order ID use karein.");
+    clines.push("");
+    clines.push("Dhanyavaad,");
+    clines.push("Nai Kala");
+    try {
+      viaCustomer = await sendMail(c.email, `Nai Kala — Order ${cleanStr(o.id, 40)} Confirmed`, clines.join(NL), false, customerInvoiceHtml || invoiceHtml);
+      console.log(`[order ${cleanStr(o.id, 40)}] customer mail via ${viaCustomer}`);
+    } catch (e) {
+      console.error(`[order ${cleanStr(o.id, 40)}] customer mail failed:`, e.message);
+    }
+  }
+  return { status: 200, body: { ok: true, id: cleanStr(o.id, 40), mail: { admin: viaAdmin, customer: viaCustomer } } };
 }
 
 /* ---------- http ---------- */
@@ -218,7 +243,7 @@ http.createServer(async (req, res) => {
       if (!sameOrigin(req)) return sendJson(res, { status: 403, body: { ok: false } });
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, verifyOtp(await readBody(req, 2000)));
-      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 300000)));
+      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 1000000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
