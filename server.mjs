@@ -164,6 +164,57 @@ function listOrders(req) {
   if (!exp || exp < Date.now()) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
   return { status: 200, body: { ok: true, orders: serverOrders.slice().reverse() } };
 }
+/* ---------- admin order actions: stage + cancel (real mails to customer) ---------- */
+function requireAdmin(req) {
+  const tok = String(req.headers["x-admin-token"] || "");
+  const exp = tok && adminTokens.get(tok);
+  return !!(exp && exp >= Date.now());
+}
+const ORDER_STAGES = new Set(["placed", "confirmed", "dispatched", "delivered"]);
+function stageMail(rec, st) {
+  const NL = String.fromCharCode(10);
+  const c = rec.customer || {};
+  const name = cleanStr(c.name, 80) || "customer";
+  const id = cleanStr(rec.id, 40);
+  const total = String(Number(rec.total) || 0);
+  const items = (Array.isArray(rec.items) ? rec.items : []).map((x) => cleanStr(x.name, 120) + " x" + Math.max(1, Number(x.qty) || 1)).join(", ");
+  if (st === "cancelled") {
+    return { subject: `Nai Kala — Order Cancellation Notice (Order ID: ${id})`, text: ["Dear " + name + ",", "", "This is to formally inform you that your order with Nai Kala has been cancelled.", "", "Order ID: " + id, "Items: " + items, "Order Amount: " + total, "Status: Cancelled", "", "If any payment has already been processed for this order, the refund will be initiated to your original payment method within 5-7 business days.", "", "If you have any questions, please reply to this email or contact us at " + CONTACT_EMAIL + " (WhatsApp: +91 83687 00294).", "", "Warm regards,", "Nai Kala Support Team"].join(NL) };
+  }
+  const subj = { confirmed: "Payment Confirmed", dispatched: "Order Dispatched", delivered: "Order Delivered" }[st] || "Order Update";
+  const line = { confirmed: "Aapka Nai Kala order " + id + " ka PAYMENT CONFIRM ho gaya hai! Hamare karigars aapke order ko pack kar rahe hain.", dispatched: "Khushkhabri! Aapka Nai Kala order " + id + " DISPATCH ho chuka hai aur delivery ke liye nikal gaya hai!", delivered: "Aapka Nai Kala order " + id + " DELIVER ho gaya hai. Nai Kala se shopping ke liye dhanyawad!" }[st] || ("Aapke order " + id + " ka status: " + st);
+  return { subject: `Nai Kala — Order ${id}: ${subj}`, text: ["Namaste " + name + ",", "", line, "", "Total: " + total, "", "— Nai Kala"].join(NL) };
+}
+async function setOrderStageApi(req, body) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const id = cleanStr(body.id, 40);
+  const st = cleanStr(body.stage, 20);
+  const rec = serverOrders.find((x) => x.id === id);
+  if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
+  if (!ORDER_STAGES.has(st)) return { status: 400, body: { ok: false, error: "Galat stage" } };
+  rec.stage = st; persistOrders();
+  let viaCustomer = null;
+  const c = rec.customer || {};
+  if (c.email && EMAIL_RE.test(c.email) && st !== "placed") {
+    const m = stageMail(rec, st);
+    try { viaCustomer = await sendMail(c.email, m.subject, m.text, false); console.log(`[order ${id}] stage ${st} mail via ${viaCustomer}`); } catch (e) { console.error(`[order ${id}] stage mail failed:`, e.message); }
+  }
+  return { status: 200, body: { ok: true, id, stage: st, mail: { customer: viaCustomer } } };
+}
+async function cancelOrderApi(req, body) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const id = cleanStr(body.id, 40);
+  const rec = serverOrders.find((x) => x.id === id);
+  if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
+  rec.stage = "cancelled"; persistOrders();
+  let viaCustomer = null;
+  const c = rec.customer || {};
+  if (c.email && EMAIL_RE.test(c.email)) {
+    const m = stageMail(rec, "cancelled");
+    try { viaCustomer = await sendMail(c.email, m.subject, m.text, false); console.log(`[order ${id}] cancel mail via ${viaCustomer}`); } catch (e) { console.error(`[order ${id}] cancel mail failed:`, e.message); }
+  }
+  return { status: 200, body: { ok: true, id, stage: "cancelled", mail: { customer: viaCustomer } } };
+}
 async function handleOrder(body) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
   if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
@@ -244,6 +295,8 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, verifyOtp(await readBody(req, 2000)));
       if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 1000000)));
+      if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, await readBody(req, 2000)));
+      if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, await readBody(req, 2000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
