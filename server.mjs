@@ -11,18 +11,19 @@
 // Other kinds mail the OTP to the email the user entered at signup/login.
 // The code is NEVER returned in an API response.
 //
-// Mail: Resend (RESEND_API_KEY) and/or Gmail SMTP (SMTP_USER/SMTP_PASS).
-// Admin mails try Resend first; customer/wholesale mails try SMTP first —
+// Mail: Resend (RESEND_API_KEY) and/or Brevo (BREVO_API_KEY, HTTPS API).
+// Admin mails try Resend first; customer/wholesale mails try Brevo first —
 // Resend's free test sender (onboarding@resend.dev) only reaches the
-// account owner's own inbox, so customer OTPs need SMTP or a verified
-// domain in Resend. No provider set => the mail text prints to the server
-// console only (testing mode) and the API still returns ok.
+// account owner's own inbox, so customer OTPs need Brevo or a verified
+// domain in Resend. Gmail SMTP is NOT used: Render free blocks outbound
+// SMTP ports 25/465/587 (connection just times out). No provider set =>
+// the mail text prints to the server console only (testing mode) and the
+// API still returns ok.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import nodemailer from "nodemailer";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8000;
@@ -40,35 +41,42 @@ const KINDS = new Set(["admin", "wholesale", "me"]);
 
 /* ---------- mail ---------- */
 const RESEND_KEY = process.env.RESEND_API_KEY || "";
-const smtpPort = Number(process.env.SMTP_PORT) || 465;
-const smtp = (process.env.SMTP_USER && process.env.SMTP_PASS)
-  ? nodemailer.createTransport({ host: process.env.SMTP_HOST || "smtp.gmail.com", port: smtpPort, secure: smtpPort === 465, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } })
-  : null;
+const BREVO_KEY = process.env.BREVO_API_KEY || "";
+// Brevo sender: the verified sender in the Brevo account (Nai Kala account = ADMIN_EMAIL).
+const BREVO_SENDER = (process.env.BREVO_SENDER || ADMIN_EMAIL).trim().toLowerCase();
 
-async function viaResend(to, subject, text) {
+async function viaResend(to, subject, text, html) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: process.env.MAIL_FROM || "Nai Kala <onboarding@resend.dev>", to: [to], subject, text }),
+    body: JSON.stringify(Object.assign({ from: process.env.MAIL_FROM || "Nai Kala <onboarding@resend.dev>", to: [to], subject, text }, html ? { html } : {})),
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) throw new Error(`resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
-async function viaSmtp(to, subject, text) {
-  await smtp.sendMail({ from: `"Nai Kala" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`, to, subject, text });
+async function viaBrevo(to, subject, text, html) {
+  const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": BREVO_KEY, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(Object.assign({ sender: { name: "Nai Kala", email: BREVO_SENDER }, to: [{ email: to }], subject, textContent: text }, html ? { htmlContent: html } : {})),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) throw new Error(`brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
-// toAdmin=true: Resend first, then SMTP. Otherwise: SMTP first, then Resend.
-async function sendMail(to, subject, text, toAdmin = false) {
+// toAdmin=true: Resend first, then Brevo. Otherwise: Brevo first, then Resend.
+// Gmail SMTP is NOT used — Render free blocks outbound SMTP ports 25/465/587.
+async function sendMail(to, subject, text, toAdmin = false, html = "") {
   const R = RESEND_KEY ? ["resend", viaResend] : null;
-  const S = smtp ? ["smtp", viaSmtp] : null;
-  const chain = (toAdmin ? [R, S] : [S, R]).filter(Boolean);
+  const B = BREVO_KEY ? ["brevo", viaBrevo] : null;
+  const chain = (toAdmin ? [R, B] : [B, R]).filter(Boolean);
   if (!chain.length) {
     console.log(`\n[DEV MAIL -> ${to}]\nSubject: ${subject}\n${text}\n`);
+    if (html) console.log(`[DEV MAIL html invoice: ${html.length} chars]`);
     return "console";
   }
   let last;
   for (const [name, fn] of chain) {
-    try { await fn(to, subject, text); return name; }
+    try { await fn(to, subject, text, html); return name; }
     catch (e) { last = e; console.error(`mail via ${name} failed:`, e.message); }
   }
   throw last;
@@ -78,7 +86,8 @@ async function sendMail(to, subject, text, toAdmin = false) {
 const sha = (s, salt = "") => crypto.createHash("sha256").update(salt + ":" + s).digest();
 const mask = (e) => e.replace(/^(.).*(@.*)$/, "$1•••••$2");
 const otps = new Map(); // "kind:email" -> {hash, salt, expires, tries, lastSent}
-setInterval(() => { const n = Date.now(); for (const [k, v] of otps) if (v.expires < n) otps.delete(k); }, 60_000).unref();
+const adminTokens = new Map(); // token -> expiresAt (12h admin session)
+setInterval(() => { const n = Date.now(); for (const [k, v] of otps) if (v.expires < n) otps.delete(k); for (const [k, v] of adminTokens) if (v < n) adminTokens.delete(k); }, 60_000).unref();
 
 // Light abuse guard: max 20 OTP requests per IP per 15 min.
 const ipHits = new Map();
@@ -128,13 +137,38 @@ function verifyOtp(body) {
     return { status: 401, body: { ok: false, attemptsLeft: MAX_TRIES - c.tries, error: `OTP galat hai (${MAX_TRIES - c.tries} try baaki)` } };
   }
   otps.delete(key); // one-time use
+  if (kind === "admin") { const tok = crypto.randomBytes(24).toString("hex"); adminTokens.set(tok, Date.now() + 12 * 60 * 60 * 1000); return { status: 200, body: { ok: true, adminToken: tok } }; }
   return { status: 200, body: { ok: true } };
 }
 
 /* ---------- order mail (never blocks checkout) ---------- */
 const cleanStr = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+
+/* ---------- order store: server-side record (mail stays the permanent backup) ---------- */
+const ORDERS_FILE = path.join(__dirname, "data", "orders.json");
+let serverOrders = [];
+try { const raw = fs.readFileSync(ORDERS_FILE, "utf8"); const arr = JSON.parse(raw); if (Array.isArray(arr)) serverOrders = arr; } catch (_) {}
+function persistOrders() { try { fs.mkdirSync(path.dirname(ORDERS_FILE), { recursive: true }); fs.writeFileSync(ORDERS_FILE, JSON.stringify(serverOrders)); } catch (e) { console.error("orders persist failed:", e.message); } }
+function storeOrder(o) {
+  if (!o || !o.id) return false;
+  if (serverOrders.find((x) => x.id === o.id)) return false;
+  const c = (o.customer && typeof o.customer === "object") ? o.customer : {};
+  serverOrders.push({ id: cleanStr(o.id, 40), date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x) => ({ name: cleanStr(x.name, 120), qty: Math.max(1, Number(x.qty) || 1), price: Number(x.price) || 0 })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10) }, receivedAt: new Date().toISOString() });
+  if (serverOrders.length > 1000) serverOrders.splice(0, serverOrders.length - 1000);
+  persistOrders();
+  return true;
+}
+function listOrders(req) {
+  const tok = String(req.headers["x-admin-token"] || "");
+  const exp = tok && adminTokens.get(tok);
+  if (!exp || exp < Date.now()) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  return { status: 200, body: { ok: true, orders: serverOrders.slice().reverse() } };
+}
 async function handleOrder(body) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
+  if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
+  storeOrder(o);
+  const invoiceHtml = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 150000) : "";
   const lines = [];
   lines.push("Nai Kala — New Order " + cleanStr(o.id, 40));
   lines.push("Total: " + String(Number(o.total) || 0));
@@ -150,7 +184,7 @@ async function handleOrder(body) {
   lines.push(`Address: ${cleanStr(c.address, 300)}, ${cleanStr(c.city, 80)} ${cleanStr(c.pin, 10)}`);
   lines.push(`Date: ${cleanStr(o.date, 40) || new Date().toISOString()}`);
   try {
-    const via = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join("\n"), true);
+    const via = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join("\n"), true, invoiceHtml);
     console.log(`[order ${cleanStr(o.id, 40)}] mail via ${via}`);
   } catch (e) {
     console.error(`[order ${cleanStr(o.id, 40)}] mail failed:`, e.message);
@@ -176,14 +210,15 @@ http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith("/api/")) {
       if (req.method === "GET" && url.pathname === "/api/health") {
-        const mail = RESEND_KEY ? "resend" : smtp ? "smtp" : "console";
-        return sendJson(res, { status: 200, body: { ok: true, mail, admin: mask(ADMIN_EMAIL), contact: CONTACT_EMAIL } });
+        const mail = [BREVO_KEY ? "brevo" : "", RESEND_KEY ? "resend" : ""].filter(Boolean).join("+") || "console";
+        return sendJson(res, { status: 200, body: { ok: true, mail, admin: mask(ADMIN_EMAIL), contact: CONTACT_EMAIL, orders: serverOrders.length } });
       }
+      if (req.method === "GET" && url.pathname === "/api/orders") return sendJson(res, listOrders(req));
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
       if (!sameOrigin(req)) return sendJson(res, { status: 403, body: { ok: false } });
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, verifyOtp(await readBody(req, 2000)));
-      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 20000)));
+      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 300000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
@@ -198,7 +233,7 @@ http.createServer(async (req, res) => {
     res.end("Server error");
   }
 }).listen(PORT, "0.0.0.0", () => {
-  const mail = RESEND_KEY ? "Resend ON" : smtp ? `SMTP ON (${process.env.SMTP_USER})` : "NOT set — OTP/order mails sirf server console me dikhenge (testing mode)";
+  const mail = [BREVO_KEY ? `Brevo ON (${BREVO_SENDER})` : "", RESEND_KEY ? "Resend ON" : ""].filter(Boolean).join(" + ") || "NOT set — OTP/order mails sirf server console me dikhenge (testing mode)";
   console.log("====================================================");
   console.log("  NAI KALA v10 — server (real email OTP)");
   console.log(`  Site: http://localhost:${PORT}`);
