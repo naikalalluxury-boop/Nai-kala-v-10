@@ -154,7 +154,7 @@ function persistOrders() { try { fs.mkdirSync(path.dirname(ORDERS_FILE), { recur
 
 /* ---------- public settings store: Admin changes go live for all customers ---------- */
 const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
-const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc"];
+const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh"];
 let serverSettings = { updatedAt: 0, data: {} };
 try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
 function persistSettings() { try { fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(serverSettings)); } catch (e) { console.error("settings persist failed:", e.message); } }
