@@ -1120,7 +1120,7 @@ function route(){if(adminRoute())return;const p=(location.hash||"#/").split("/")
 let A={orders:[],
 acct:{phone:"+91 83687 00294",wa:"+91 83687 00294",email:"adminnaikala8@gmail.com",upi:"8368700294@axl",address:""},coupons:[],music:15,prices:{},clicks:{},visits:0,secImg:{}};
 try{const s=JSON.parse(localStorage.getItem("nkAdminDemo")||"null");if(s)A=Object.assign(A,s)}catch(_){}
-const save=()=>{try{localStorage.setItem("nkAdminDemo",JSON.stringify(A));return true}catch(_){try{toast2("⚠ Browser storage full — data save nahi hua")}catch(__){}return false}};
+const save=()=>{try{localStorage.setItem("nkAdminDemo",JSON.stringify(A))}catch(_){try{toast2("⚠ Browser storage full — data save nahi hua")}catch(__){}return false}try{window._nkPushSettings&&window._nkPushSettings()}catch(_){}return true};
 D.cats.forEach((c,ci)=>c.items.forEach((x,ii)=>{const k=ci+"-"+ii;if(A.prices[k]!=null){x.p=+A.prices[k]}}));
 A.visits++;save();
 document.body.insertAdjacentHTML("beforeend",'<div class="scrim" id="scrim"></div><aside class="drawer" id="drawer"></aside>');
@@ -1454,7 +1454,7 @@ let oq="",selS="marbles";
 const T2=[["orders","📦 Orders"],["prices","🏷 Catalogue & Discount"],["account","📞 Account & QR"],["coupons","🎟 Coupons"],["source","⬇ Source"],["viewers","👁 Viewers"],["music","♪ Music"],["whjoins","🏭 Wholesale Joins"]];
 function adminV3(){body("inner");let h="";const cs=catsOf(selS);if(selC>=cs.length)selC=0;
 if(tab=="orders"){const L=A.orders.filter(o=>!oq||o.id.toLowerCase().includes(oq.toLowerCase()));h=`<label>Order ID se dhundo (paste)<input value="${e(oq)}" oninput="oq=this.value;adminV3()" placeholder="NK-2026..."></label>`+(L.map(o=>{const stg=o.stage||"placed",cMail=o.customer&&o.customer.email?o.customer.email:"",mSub=encodeURIComponent("Nai Kala — Order "+o.id+" "+stg.toUpperCase()),mBody=encodeURIComponent("Namaste "+(o.customer?o.customer.name:"Customer")+",\n\nAapka Nai Kala order "+o.id+" abhi '"+stg.toUpperCase()+"' status par hai.\nTotal: "+R(o.total)+"\n\nDhanyawad,\nNai Kala");return `<div class="ac"><b>${o.id}</b> ${stg=="cancelled"?'<span class="tag x">CANCELLED</span>':`<span class="trk-badge">${stg}</span>`}<br>${o.customer?`${e(o.customer.name)} · ${e(o.customer.phone||"")} · ${e(cMail)}`:`${e(o.name||"")} · ${e(o.city||"")}`}<br>${o.items?o.items.map(x=>e(x.name)+" ×"+x.qty).join(", "):e(o.item||"")} — <b>${R(o.total)}</b>${o.utr?`<br>UTR: <b>${e(o.utr)}</b>`:""}${o.shot?`<br><img src="${o.shot}" style="max-width:120px;margin-top:6px">`:""}<div class="stg-btns">${[["placed","📝 Order Placed"],["confirmed","✅ Confirm Payment"],["dispatched","🚚 Dispatch Order"],["delivered","🏠 Delivered"]].map(([k,lbl])=>`<button type="button" class="stg-btn${stg==k?" on":""}" onclick="setOrderStage('${o.id}','${k}')">${lbl}</button>`).join("")}</div><button class="abtn s" onclick="lastO=A.orders.find(x=>x.id=='${o.id}');location.hash='#/done'">🚚 Track</button> <button class="abtn s" onclick="dlInv('${o.id}')">Invoice</button> ${cMail?`<a class="abtn s" style="text-decoration:none" href="mailto:${e(cMail)}?subject=${mSub}&body=${mBody}">📧 Mail Customer</a> `:""}${stg!="cancelled"?`<button class="abtn s" style="background:#a32" onclick="cancelO('${o.id}')">✕ Cancel Order</button>`:""}</div>`}).join("")||'<p class="am">Koi order nahi mila.</p>')+(A.mails.length?'<details class="ac"><summary>📧 Bheji gayi mails ('+A.mails.length+')</summary>'+A.mails.map(m=>`<p style="font-size:13px"><b>To:</b> ${e(m.to)}<br><b>${e(m.subject)}</b></p>`).join("")+"</details>":"")}
-if(tab=="prices"){h='<label>Section<select onchange="selS=this.value;selC=0;adminV3()">'+D.secs.map(s=>`<option value="${s[0]}"${s[0]==selS?" selected":""}>${e(s[1])}</option>`).join("")+"</select></label>"+(cs.length?'<label>Category<select onchange="selC=+this.value;adminV3()">'+cs.map((c,i)=>`<option value="${i}"${i==selC?" selected":""}>${e(c.name)}</option>`).join("")+"</select></label>":'<p class="am">Is section mein abhi koi category nahi. Neeche add kijiye.</p>');
+if(tab=="prices"){h='<label>Section<select onchange="selS=this.value;selC=0;adminV3()">'+D.secs.map(s=>`<option value="${s[0]}"${s[0]==selS?" selected":""}>${e(s[1])}</option>`).join("")+"</select></label>"+(cs.length?'<label>Category<select onchange="selC=+this.value;adminV3()">'+cs.map((c,i)=>`<option value="${i}"${i==selC?" selected":""}>${e(c.name)}</option>`).join("")+"</select></label>" + '<button class="abtn s" style="background:#8b2b2b" onclick="delCat()">\u{1F5D1} Category delete</button>':'<p class="am">Is section mein abhi koi category nahi. Neeche add kijiye.</p>');
 if(cs.length){const c=cs[selC];h+=`<div class="ac row"><span>Poori category par discount %</span><input type="number" min="0" max="90" value="${A.disc[selS+"|"+selC]||0}" onchange="A.disc['${selS}|${selC}']=+this.value;save();adminV3()"></div><button class="abtn s" onclick="resetD(false)">Reset category discount</button> <button class="abtn s" onclick="resetD(true)">Reset sab discounts (section)</button>`+c.items.map((x,j)=>`<div class="ac"><b>${e(x.name)}</b><br>Price ₹ <input type="number" min="0" style="width:90px" value="${x.p}" onchange="setP(${j},this.value)"> Item discount % <input type="number" min="0" max="90" style="width:70px" value="${A.disc[selS+"|"+selC+"|"+j]||0}" onchange="A.disc['${selS}|${selC}|${j}']=+this.value;save();adminV3()"><br>Final price: <b>${R(eff(selS,selC,j))}</b></div>`).join("")+`<div class="ac row"><input id="ni" placeholder="Naya item ka naam"><input id="np" type="number" placeholder="₹"><button class="abtn" onclick="addItem()">+ Item</button></div>`}
 h+=`<div class="ac row"><input id="nc" placeholder="Nayi category ka naam"><button class="abtn" onclick="addCat()">+ Category</button></div>`}
 if(tab=="account")h=F("phone","Phone number")+F("wa","WhatsApp number")+F("email","Email (jahan bill aayega)")+F("upi","UPI ID")+F("address","Address")+'<button class="abtn" onclick="saveAcct()">Save details</button><label>Payment QR (barcode) upload<input type="file" accept="image/*" onchange="pickQR(this)"></label>'+(A.qr?`<img src="${A.qr}" style="max-width:200px">`:"");
@@ -1604,11 +1604,28 @@ function animTruckTo(o,fromIdx){
   }
   trkLast[o.id]=idx;saveTrkSeen();
 }
+var _nkTrkFetch={};
+function refreshOrderStage(o){
+  if(!o||!o.id) return;
+  var now=Date.now();
+  if(_nkTrkFetch[o.id]&&now-_nkTrkFetch[o.id]<30000) return;
+  _nkTrkFetch[o.id]=now;
+  fetch("/api/track?id="+encodeURIComponent(o.id),{cache:"no-store"}).then(function(r){return r.json();}).then(function(j){
+    if(!j||!j.ok||!j.stage) return;
+    var st=String(j.stage);
+    if(["placed","confirmed","dispatched","delivered","cancelled"].indexOf(st)<0) return;
+    if((o.stage||"placed")===st) return;
+    var prev=o.stage||"placed";
+    o.stage=st; o.prevStage=prev;
+    try{ var ex=(A.orders||[]).find(function(x){return x.id==o.id}); if(ex){ ex.stage=st; ex.prevStage=prev; } save(); }catch(_){}
+    if((location.hash||"").indexOf("#/done")===0){ try{ done(); }catch(_){} }
+  }).catch(function(){});
+}
 function done(){body("inner");const ref=lastO||A.orders[0];if(!ref)return home();const o=A.orders.find(x=>x.id==ref.id)||ref;lastO=o;
 const curIdx=Math.max(0,TRK_STAGES.findIndex(x=>x[0]==(o.stage||"placed")));
 const fromIdx=trkLast[o.id]!=null?trkLast[o.id]:(o.prevStage?Math.max(0,TRK_STAGES.findIndex(x=>x[0]==o.prevStage)):curIdx);
 $("app").innerHTML=`<section class="adm"><h2>✅ ${o.stage=="confirmed"?"Payment Confirmed!":o.stage=="dispatched"?"Order Dispatched!":o.stage=="delivered"?"Order Delivered!":o.stage=="cancelled"?"Order Cancelled":"Order Placed!"}</h2><div class="ac">Order ID: <b>${o.id}</b> <button class="abtn s" onclick="navigator.clipboard&&navigator.clipboard.writeText('${o.id}');toast2('Order ID copy ho gayi')">Copy</button></div>${trkHTML(o,fromIdx)}<iframe class="inv" srcdoc="${e(invoiceHTML(o))}"></iframe><button class="abtn" onclick="dlInv('${o.id}')">⬇ Download Invoice</button> <button class="abtn s" onclick="location.hash='#/'">Home</button></section>`;
-animTruckTo(o,fromIdx);}
+animTruckTo(o,fromIdx);refreshOrderStage(o);}
 window.addEventListener("storage",ev=>{if(ev.key=="nkAdminDemo"&&ev.newValue){try{const n=JSON.parse(ev.newValue);if(n&&n.orders){A.orders=n.orders;if(n.mails)A.mails=n.mails;if((location.hash||"").startsWith("#/done"))done()}}catch(_){}}});
 /* contacts & socials */
 function applyAcct(){const a=A.acct,em=a.email;document.querySelectorAll('.ann a[href^="mailto"]').forEach(l=>{l.href="mailto:"+em;l.textContent=em});const c=$("callBtn");if(c){c.href="mailto:"+em;c.textContent="Email "+em}const w=$("waBtn");if(w){w.href="https://wa.me/"+String(a.wa||"").replace(/\D/g,"");w.target="_blank"}
@@ -1629,7 +1646,7 @@ let showAdd=false,newPhoto="",newCatPhoto="";
 function adminMid(){if(["orders","coupons","source","music"].includes(tab)){adminV3();document.querySelector(".tabs").innerHTML=tabsHTML();return}
 body("inner");let h="";
 if(tab=="catalogue"){const cs=catsOf(selS);if(selC>=cs.length)selC=0;
-h='<label>Section<select onchange="selS=this.value;selC=0;admin()">'+D.secs.map(s=>`<option value="${s[0]}"${s[0]==selS?" selected":""}>${e(s[1])}</option>`).join("")+"</select></label>"+(cs.length?'<label>Category<select onchange="selC=+this.value;admin()">'+cs.map((c,i)=>`<option value="${i}"${i==selC?" selected":""}>${e(c.name)}</option>`).join("")+"</select></label>":'<p class="am">Is section mein abhi koi category nahi — neeche add kijiye.</p>');
+h='<label>Section<select onchange="selS=this.value;selC=0;admin()">'+D.secs.map(s=>`<option value="${s[0]}"${s[0]==selS?" selected":""}>${e(s[1])}</option>`).join("")+"</select></label>"+(cs.length?'<label>Category<select onchange="selC=+this.value;admin()">'+cs.map((c,i)=>`<option value="${i}"${i==selC?" selected":""}>${e(c.name)}</option>`).join("")+"</select></label>" + '<button class="abtn s" style="background:#8b2b2b" onclick="delCat()">\u{1F5D1} Category delete</button>':'<p class="am">Is section mein abhi koi category nahi — neeche add kijiye.</p>');
 if(cs.length){h+=`<p class="am">Real price = MRP (customer ko kata hua dikhega) · Discounted = selling price (customer yahi pay karega).</p><div class="ac row"><span>Poori category par discount %</span><input id="bulk" type="number" min="0" max="90" placeholder="%"><button class="abtn s" onclick="bulkD()">Apply</button><button class="abtn s" style="background:#8b2b2b" onclick="resetD()">Reset</button></div><button class="abtn" onclick="showAdd=!showAdd;newPhoto='';admin()">➕ Add new item</button>`+cs[selC].items.map((x,j)=>`<div class="ac"><div class="irow">${x.img?`<img src="${x.img}">`:'<span class="nph">✧</span>'}<b>${e(x.name)}</b></div>Real price ₹ <input type="number" min="0" style="width:90px" value="${x.p}" onchange="setPD(${j},'p',this.value)"> Discounted ₹ <input type="number" min="0" style="width:90px" value="${x.dp||""}" placeholder="—" onchange="setPD(${j},'dp',this.value)"><br>Customer ko dikhega: ${priceHTML(selS,selC,j)}<label class="fbtn">📷 Photo badlo<input type="file" accept="image/*" style="display:none" onchange="itemPhoto(${j},this)"></label>${x.add||selS!="marbles"?`<button class="abtn s" style="background:#8b2b2b" onclick="delItem(${j})">Delete</button>`:""}</div>`).join("")+`<button class="abtn" onclick="showAdd=!showAdd;newPhoto='';admin()">➕ Add new item</button>`;
 if(showAdd)h+=`<div class="ac"><b>Naya item (${e(cs[selC].name)} mein)</b><label>Naam<input id="ni"></label><label>Real price ₹<input id="np" type="number"></label><label>Discounted price ₹ (optional)<input id="nd" type="number"></label><label>Description<input id="ns"></label><label class="fbtn">📷 Photo chuniye<input type="file" accept="image/*" style="display:none" onchange="readImg(this.files[0],d=>{newPhoto=d;$('npv').src=d;$('npv').style.display='block'})"></label><img id="npv" style="display:none;max-width:140px"><button class="abtn" onclick="saveNewItem()">Save item</button></div>`}
 h+=`<div class="ac"><b>Nayi category (is section mein)</b><label>Naam<input id="nc"></label><label>Description<input id="ncd"></label><label class="fbtn">📷 Category photo<input type="file" accept="image/*" style="display:none" onchange="readImg(this.files[0],d=>newCatPhoto=d)"></label><button class="abtn" onclick="addCat()">+ Add category</button></div>`}
@@ -1666,7 +1683,7 @@ function saveNewItem(){const n=$("ni").value.trim(),p=+$("np").value,dd=+$("nd")
 function addCat(){const n=$("nc").value.trim();if(!n)return toast2("Category ka naam likhiye");const c={name:n,desc:(($("ncd")||{}).value||""),img:newCatPhoto,items:[]};catsOf(selS).push(c);if(selS=="marbles")A.madd.cats.push(c);selC=catsOf(selS).length-1;newCatPhoto="";save();toast2("Category add ho gayi ✓");admin()}
 function addSec(){const n=$("sn").value.trim();if(!n)return toast2("Section ka naam likhiye");const id=n.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"sec"+Date.now();if(D.secs.some(s=>s[0]==id))return toast2("Ye section pehle se hai");const s=[id,n,$("ss").value||"",$("si").value||"✦"];s.nw=1;D.secs.push(s);A.newSecs.push(s);A.extra[id]=[];A.secOn=A.secOn||{};A.secOn[id]=false;selS=id;selC=0;save();toast2("Section add ho gaya ✓");admin()}
 function delSec(id){if(!confirm("Section delete karein?"))return;D.secs=D.secs.filter(s=>s[0]!=id);A.newSecs=A.newSecs.filter(s=>s[0]!=id);delete A.extra[id];if(A.secOn)delete A.secOn[id];selS="marbles";save();admin()}
-function addPay(){const n=$("pn").value.trim();if(!n)return;A.pay.push({id:"c_"+Date.now(),name:n,on:true,off:"Ye option filhal band hai.",info:$("pi").value});save();admin()}
+function delCat(){if(!confirm("Category delete karni hai? Ismein ke saare items bhi hat jayenge."))return;const cs=catsOf(selS);if(cs.length<=1)return toast2("Kam se kam ek category rakhiye");const c=cs[selC];cs.splice(selC,1);if(selS=="marbles"){A.madd.cats=A.madd.cats.filter(function(x){return x!==c&&x.name!==c.name});A.madd.items=A.madd.items.filter(function(a){return a.ci!==selC});A.madd.items.forEach(function(a){if(a.ci>selC)a.ci--})}selC=0;save();toast2("Category delete ho gayi \u2713");admin()} function addPay(){const n=$("pn").value.trim();if(!n)return;A.pay.push({id:"c_"+Date.now(),name:n,on:true,off:"Ye option filhal band hai.",info:$("pi").value});save();admin()}
 /* assistant */
 document.body.insertAdjacentHTML("beforeend",'<div id="bot"><div id="bp" style="display:none"><div class="bh2"><div class="bh2-t"><b>✨ Nai Kala Assistant</b><small>● Online · Instant Help</small></div><button onclick="botT()" aria-label="Close">×</button></div><div id="bm"></div><div id="bc"></div><div class="bi"><input id="bt" placeholder="Poochein — jaise \'शिव\', \'₹1000 ke andar\', \'Track order\'"><button onclick="botSend()" aria-label="Send">➤</button></div></div><button id="bb" onclick="botT()" aria-label="Open Assistant">💬</button></div>');
 function botT(){const p=$("bp"),o=p.style.display=="none";p.style.display=o?"block":"none";$("bb").style.display=o?"none":"grid";if(o&&!$("bm").children.length){botSay("Namaste! 🙏 Main <b>Nai Kala Assistant</b> hoon. Product search (Hindi/English), order tracking, custom carving, payment ya delivery — kuch bhi poochein!");$("bc").innerHTML=[["🔍 शिव / Shiv","शिव"],["💰 Under ₹1000","₹1000 ke andar"],["📦 Track Order","Track order"],["🗂 Categories","Categories"],["💳 Payment","Payment options"],["🚚 Delivery","Delivery"],["📞 Contact","Contact"]].map(([lbl,val])=>`<button onclick="botAsk('${val}')">${lbl}</button>`).join("")}}
@@ -3470,6 +3487,277 @@ window.adminRoute=function(){
   adminLogin();return true;
 };
 if((location.hash||"").split("/")[1]==="admin")route();
+})();
+</script>
+<script>
+/* ===== Admin: 📥 Live Orders — server se seedha, auto-refresh, naye order ka alert, bill ka HTML preview ===== */
+(function(){
+const SEEN_KEY="nk_lo_seen",SND_KEY="nk_lo_snd";
+const STG=[["placed","⏳ Payment confirm baki","#b58b3c"],["confirmed","✅ Confirmed","#1a7f4b"],["dispatched","🚚 Dispatched","#0b3b45"],["delivered","🏠 Delivered","#2e7d32"],["cancelled","✕ Cancelled","#a32"]];
+const RANK={placed:0,confirmed:1,dispatched:2,delivered:3,cancelled:4};
+const NEXT={placed:["confirmed","✅ Payment Confirm karein"],confirmed:["dispatched","🚚 Dispatch karein"],dispatched:["delivered","🏠 Delivered mark karein"]};
+const LO=window.LO={f:"all",t:"all",q:"",sel:"",inv:false,today:false,st:"init",msg:"",http:0,last:0,busy:false,fresh:new Set(),srv:new Set(),snd:true};
+try{LO.snd=localStorage.getItem(SND_KEY)!=="0"}catch(_){}
+let seen=new Set(),hadSeen=false;
+try{const s=localStorage.getItem(SEEN_KEY);if(s!==null){hadSeen=true;seen=new Set(JSON.parse(s))}}catch(_){}
+const rs=n=>typeof R==="function"?R(n||0):"₹"+(n||0);
+const dtf=d=>{try{return new Date(d).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})}catch(_){return""}};
+const stg=s=>STG.find(x=>x[0]===(s||"placed"))||STG[0];
+const isWh=o=>o.tier==="wholesaler";
+const cu=o=>o.customer||{name:o.name||"",city:o.city||"",phone:"",email:"",address:""};
+const onTab=()=>(location.hash||"").indexOf("#/admin")===0&&typeof tab!=="undefined"&&tab==="liveorders";
+const $_=id=>document.getElementById(id);
+
+/* ---------- css ---------- */
+(function(){const s=document.createElement("style");s.textContent=`
+.adm.lo-wide{max-width:1180px!important;width:96%!important}.lo-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.lo-chip{display:inline-block;padding:4px 10px;border-radius:999px;font:600 12px Jost,sans-serif;color:#fff}
+.lo-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:10px 0}.lo-stat{background:#fffdf8;border:1px solid rgba(181,139,60,.55);border-radius:12px;padding:10px 12px;cursor:pointer}
+.lo-stat b{display:block;font:700 22px 'Cormorant Garamond',serif;color:#0b3b45}.lo-stat small{color:#8b5e2b}.lo-stat.on{background:#0b3b45}.lo-stat.on b,.lo-stat.on small{color:#f4e2a6}
+.lo-filters{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.lo-filters button{padding:7px 12px;border-radius:999px;border:1px solid #b58b3c;background:#fff;color:#0b3b45;font:500 13px Jost,sans-serif;cursor:pointer}.lo-filters button.on{background:#0b3b45;color:#f4e2a6}
+.lo-grid{display:grid;grid-template-columns:minmax(280px,2fr) 3fr;gap:12px;align-items:start}
+.lo-list{max-height:74vh;overflow:auto}.lo-row{display:flex;justify-content:space-between;gap:8px;padding:11px 12px;border:1px solid rgba(181,139,60,.5);border-left:5px solid var(--c,#b58b3c);border-radius:12px;background:#fffdf8;margin:0 0 8px;cursor:pointer}
+.lo-row.sel{background:#eaf5f6;border-color:#0b3b45}.lo-row.new{animation:loPulse 1.4s ease-in-out infinite}.lo-new{background:#d4380d;color:#fff;border-radius:6px;padding:1px 7px;font:700 11px Jost,sans-serif;margin-left:4px}
+@keyframes loPulse{0%,100%{box-shadow:0 0 0 0 rgba(212,56,13,.45)}50%{box-shadow:0 0 0 6px rgba(212,56,13,0)}}
+.lo-detail{position:sticky;top:8px;max-height:92vh;overflow:auto;background:#fffdf8;border:1.5px solid #0b3b45;border-radius:14px;padding:14px}
+.lo-head{background:linear-gradient(120deg,#0b3b45,#10505a);color:#f4e2a6;border-radius:12px;padding:12px 14px;margin:-2px 0 10px}.lo-head b{font:700 20px 'Cormorant Garamond',serif}.lo-head small{color:#fff6df}
+.lo-tl{display:flex;margin:10px 0}.lo-tl span{flex:1;text-align:center;font-size:11px;color:#999;position:relative;padding-top:20px}.lo-tl span:before{content:"";position:absolute;left:50%;top:0;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#ddd;border:2px solid #fff;box-shadow:0 0 0 1px #ccc}.lo-tl span.done{color:#1a7f4b;font-weight:600}.lo-tl span.done:before{background:#1a7f4b;box-shadow:0 0 0 1px #1a7f4b}
+.lo-tbl{width:100%;border-collapse:collapse;font-size:14px}.lo-tbl td,.lo-tbl th{padding:6px 8px;border-bottom:1px solid #eee;text-align:left}.lo-tbl th{background:#f4efe2;font-size:12px}.lo-tbl .r{text-align:right}
+.lo-act{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.lo-act .abtn{margin:0}.lo-x{display:none}
+.lo-diag{border:1.5px solid #a32;background:#fff6f4;border-radius:12px;padding:12px;margin:8px 0}
+@media(max-width:820px){.lo-grid{grid-template-columns:1fr}.lo-detail.open{position:fixed;inset:0;z-index:9990;max-height:none;border-radius:0;border:none}.lo-detail:not(.open){display:none}.lo-x{display:inline-block}}
+`;document.head.appendChild(s)})();
+
+/* ---------- data ---------- */
+function persistSeen(){try{localStorage.setItem(SEEN_KEY,JSON.stringify([...seen].slice(-400)))}catch(_){}}
+function beep(){if(!LO.snd)return;try{const C=window.AudioContext||window.webkitAudioContext,c=new C();[880,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=f;o.connect(g);g.connect(c.destination);g.gain.setValueAtTime(.2,c.currentTime+i*.18);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+i*.18+.3);o.start(c.currentTime+i*.18);o.stop(c.currentTime+i*.18+.32)})}catch(_){}}
+const T0=document.title;
+function badge(){const t=T3.find(x=>x[0]==="liveorders");if(t)t[1]="📥 Live Orders"+(LO.fresh.size?" 🔴"+LO.fresh.size:"");document.title=LO.fresh.size?"("+LO.fresh.size+") 🆕 New order — "+T0:T0;const tb=document.querySelector(".tabs");if(tb&&(location.hash||"").indexOf("#/admin")===0&&typeof tabsHTML==="function")tb.innerHTML=tabsHTML()}
+function merge(list){
+  A.orders=A.orders||[];A.sheet=A.sheet||[];LO.srv=new Set();let added=0,changed=0,newN=0;
+  list.slice().reverse().forEach(so=>{if(!so||!so.id)return;LO.srv.add(so.id);
+    const ex=A.orders.find(o=>o.id===so.id);
+    if(!ex){const o={id:so.id,date:so.date||so.receivedAt||new Date().toISOString(),items:so.items||[],total:so.total||0,subtotal:so.subtotal||so.total||0,discount:so.discount||0,delivery:so.delivery||0,customer:so.customer||{},utr:so.utr||"",method:so.method||"",mid:so.mid||"",stage:so.stage||"placed",tier:so.tier||"customer",shot:so.shot||""};A.orders.unshift(o);if(typeof xlRow==="function"&&!A.sheet.find(r=>r.id===o.id)){try{A.sheet.unshift(xlRow(o,null))}catch(_){}}added++}
+    else if(so.stage&&((RANK[so.stage]||0)>(RANK[ex.stage||"placed"]||0))){ex.stage=so.stage;changed++}
+    if(!seen.has(so.id)){seen.add(so.id);if(hadSeen){LO.fresh.add(so.id);newN++}}
+  });
+  hadSeen=true;persistSeen();
+  if(added||changed){try{save()}catch(_){}}
+  if(newN){beep();try{toast2("🆕 "+newN+" naya order aaya!")}catch(_){}}
+}
+async function poll(){
+  const tok=window.nkAdminToken&&window.nkAdminToken();
+  if(!tok){LO.st="notoken";paint();return}
+  if(LO.busy)return;LO.busy=true;
+  try{
+    const r=await fetch("/api/orders?_="+Date.now(),{headers:{"x-admin-token":tok},cache:"no-store"});LO.http=r.status;
+    let d=null;try{d=await r.json()}catch(_){}
+    if(r.status===401||r.status===403||(d&&d.ok===false&&/token|auth|unauthor|expire/i.test(d.error||""))){LO.st="auth";LO.msg=(d&&d.error)||""}
+    else if(!d||!d.ok||!Array.isArray(d.orders)){LO.st="server";LO.msg=(d&&d.error)||("HTTP "+r.status)}
+    else{LO.st="ok";LO.msg="";LO.last=Date.now();merge(d.orders)}
+  }catch(x){LO.st="net";LO.msg=String(x&&x.message||x)}
+  LO.busy=false;badge();paint();
+}
+window.loPoll=poll;window.loPaint=paint;window.loRefresh=()=>{toast2("Refresh ho raha hai…");poll()};
+
+/* ---------- views ---------- */
+function filtered(){const q=LO.q.toLowerCase().trim(),td=new Date().toDateString();
+  return (A.orders||[]).filter(o=>o&&o.id).filter(o=>LO.f==="all"||(o.stage||"placed")===LO.f).filter(o=>LO.t==="all"||(LO.t==="wh")===isWh(o)).filter(o=>!LO.today||new Date(o.date).toDateString()===td)
+   .filter(o=>!q||[o.id,cu(o).name,cu(o).phone,cu(o).email,o.utr,cu(o).city].join(" ").toLowerCase().includes(q)).sort((a,b)=>new Date(b.date)-new Date(a.date))}
+function statusHTML(){
+  const ago=LO.last?Math.max(0,Math.round((Date.now()-LO.last)/1000)):0;
+  if(LO.st==="ok")return `<span class="lo-chip" style="background:#1a7f4b">🟢 Server connected</span> <small class="am">${ago<5?"abhi":ago+" sec pehle"} sync · har 6 sec auto-refresh</small>`;
+  if(LO.st==="init")return `<span class="lo-chip" style="background:#888">⏳ Connect ho raha hai…</span>`;
+  const why={notoken:["Admin session mein server token nahi hai.","Logout karke OTP se dobara Login kijiye (token login ke waqt milta hai)."],auth:["Server ne token reject kar diya ("+LO.http+").","Session expire ho gaya — Logout karke dobara OTP se Login kijiye."],server:["Server /api/orders se sahi jawab nahi de raha ("+(LO.msg||"")+").","Hosting par backend (Functions/KV) deploy aur ADMIN token settings check kijiye. Customer ke order tab tak yahan nahi aayenge."],net:["Server tak pahunch nahi paye ("+LO.msg+").","Internet check kijiye; file direct khol rahe hain to live site ke link se kholiye."]}[LO.st];
+  return `<span class="lo-chip" style="background:#a32">🔴 Server connected nahi</span><div class="lo-diag"><b>${why[0]}</b><br><small>${why[1]}</small><div class="lo-act"><button class="abtn" onclick="loRefresh()">↻ Dobara try</button><button class="abtn s" onclick="adminLogout()">Logout</button></div></div>`}
+function statsHTML(){const L=A.orders||[],c=s=>L.filter(o=>(o.stage||"placed")===s).length,td=new Date().toDateString();
+  const sales=L.filter(o=>o.stage!=="cancelled"&&new Date(o.date).toDateString()===td).reduce((a,o)=>a+(+o.total||0),0);
+  const tile=(k,n,l)=>`<div class="lo-stat ${LO.f===k?"on":""}" onclick="loFilter('${k}')"><b>${n}</b><small>${l}</small></div>`;
+  return tile("all",L.length,"Total orders")+tile("placed",c("placed"),"⏳ Naye / pending")+tile("confirmed",c("confirmed"),"✅ Confirmed")+tile("dispatched",c("dispatched"),"🚚 Dispatched")+tile("delivered",c("delivered"),"🏠 Delivered")+tile("cancelled",c("cancelled"),"✕ Cancelled")+`<div class="lo-stat" style="cursor:default"><b>${rs(sales)}</b><small>💰 Aaj ki sales</small></div>`}
+function listHTML(){const L=filtered();if(!L.length)return `<div class="ac"><small class="am">${(A.orders||[]).length?"Is filter mein koi order nahi.":"Abhi koi order nahi aaya. Naya order aate hi yahan apne aap dikhega."}</small></div>`;
+  return L.map(o=>{const s=stg(o.stage),c=cu(o),fresh=LO.fresh.has(o.id);
+    return `<div class="lo-row ${LO.sel===o.id?"sel":""} ${fresh?"new":""}" style="--c:${s[2]}" onclick="loSel('${e(o.id)}')"><div><b>${e(o.id)}</b>${fresh?'<span class="lo-new">NEW</span>':""}${isWh(o)?' <span class="lo-chip" style="background:#0b3b45">🏭</span>':""}<br><small>${e(c.name||"—")}${c.phone?" · "+e(c.phone):""}</small><br><small class="am">${(o.items||[]).length} item · ${e((o.items&&o.items[0]&&o.items[0].name)||o.item||"")}</small></div><div style="text-align:right"><b>${rs(o.total)}</b><br><span class="lo-chip" style="background:${s[2]}">${s[1]}</span><br><small>${dtf(o.date)}</small></div></div>`}).join("")}
+function invFrame(o){let h="";try{h=typeof emailInvoiceHTML==="function"?emailInvoiceHTML(o,o.shot||""):(typeof adminBillHTML==="function"?adminBillHTML(o):"")}catch(_){}
+  return `<iframe sandbox="" srcdoc="${e('<!doctype html><meta charset="utf-8"><body style="margin:0;background:#f5f1e6;padding:8px">'+h)}" style="width:100%;height:560px;border:1px solid #d4af37;border-radius:10px;background:#fff"></iframe>`}
+function detailHTML(){
+  const o=(A.orders||[]).find(x=>x.id===LO.sel);
+  if(!o)return `<div class="ac" style="text-align:center"><b>📋 Order preview</b><p class="am">Left list se koi order chuniye — yahan uska poora bill, customer aur payment details dikhenge.</p></div>`;
+  const s=stg(o.stage),c=cu(o),st=o.stage||"placed",nx=NEXT[st],ph=String(c.phone||"").replace(/\D/g,"").slice(-10);
+  const steps=["placed","confirmed","dispatched","delivered"],ri=RANK[st];
+  const tl=st==="cancelled"?`<div class="lo-chip" style="background:#a32;font-size:14px;padding:6px 14px">✕ ORDER CANCELLED</div>`:`<div class="lo-tl">${steps.map((k,i)=>`<span class="${i<=ri?"done":""}">${stg(k)[1].replace(/^\S+\s/,"")}</span>`).join("")}</div>`;
+  const items=(o.items||[]).map((x,i)=>`<tr><td>${i+1}</td><td>${e(x.name)}</td><td class="r">${x.qty}</td><td class="r">${rs(x.price)}</td><td class="r">${rs((x.price||0)*(x.qty||1))}</td></tr>`).join("")||`<tr><td colspan="5">${e(o.item||"—")}</td></tr>`;
+  const onSrv=LO.srv.has(o.id);
+  return `<div class="lo-head"><div class="row"><span><b>${e(o.id)}</b> ${isWh(o)?"🏭 Wholesale":"🛍 Retail"}<br><small>${new Date(o.date).toLocaleString("en-IN")}</small></span><button class="abtn s lo-x" onclick="loClose()">✕ Band</button></div></div>
+  ${tl}
+  <div class="lo-act">${nx?`<button class="abtn" style="background:#1a7f4b" onclick="loStage('${e(o.id)}','${nx[0]}')">${nx[1]}</button>`:""}${st!=="cancelled"&&st!=="delivered"?`<button class="abtn s" style="background:#a32" onclick="cancelO('${e(o.id)}')">✕ Cancel</button>`:""}${st==="cancelled"?`<button class="abtn s" style="background:#8b2b2b" onclick="loDelete('${e(o.id)}')">🗑 Delete</button>`:""}</div>
+  <div class="ac"><b>👤 Customer</b><br>${e(c.name||"—")}<br>${c.phone?"📞 "+e(c.phone)+"<br>":""}${c.email?"✉ "+e(c.email)+"<br>":""}📍 ${e([c.address,c.city,c.district,c.state,c.pin].filter(Boolean).join(", ")||"—")}
+   <div class="lo-act">${ph?`<a class="abtn s" style="text-decoration:none;background:#1a7f4b" target="_blank" rel="noopener" href="https://wa.me/91${ph}">💬 WhatsApp</a><a class="abtn s" style="text-decoration:none" href="tel:+91${ph}">📞 Call</a>`:""}<button class="abtn s" onclick="loCopy(${e(JSON.stringify([c.name,c.phone,c.address,c.city,c.pin].filter(Boolean).join(", ")))})">📋 Address copy</button></div></div>
+  <div class="ac"><b>🧾 Items</b><table class="lo-tbl"><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr>${items}</table>
+   <div style="text-align:right;margin-top:8px;line-height:1.7">Subtotal ${rs(o.subtotal!=null?o.subtotal:o.total)}${o.discount?`<br>Discount −${rs(o.discount)}`:""}<br>Delivery ${rs(o.delivery||0)}<br><b style="font-size:18px">Total ${rs(o.total)}</b></div></div>
+  <div class="ac"><b>💳 Payment</b><br>${e(o.method||"—")}<br>UTR / Txn ID: <b>${e(o.utr||"—")}</b>${o.shot?`<br><small>Payment screenshot (tap = bada):</small><br><img src="${o.shot}" alt="Screenshot" style="max-width:150px;max-height:170px;border-radius:8px;border:1px solid #d4af37;cursor:pointer" onclick="showSS(this.src)">`:'<br><small class="am">Screenshot nahi mila</small>'}</div>
+  <div class="ac"><div class="row"><b>🧾 Bill / Invoice preview</b><button class="abtn s" onclick="LO.inv=!LO.inv;paint()">${LO.inv?"Chhupayein":"Dikhayein"}</button></div>${LO.inv?`<div style="margin-top:8px">${invFrame(o)}</div><div class="lo-act"><button class="abtn s" onclick="dlInv('${e(o.id)}')">⬇ Download</button><button class="abtn s" onclick="loCopy(billText(A.orders.find(x=>x.id==='${e(o.id)}')))">📋 Bill text copy</button></div>`:""}</div>
+  <p class="am"><small>${onSrv?"☁ Server par saved":"📱 Sirf is browser mein hai (server par nahi)"}</small></p>`}
+function paint(){
+  const a=$_("lo-status");if(a)a.innerHTML=statusHTML();
+  const b=$_("lo-stats");if(b)b.innerHTML=statsHTML();
+  const c=$_("lo-list");if(c)c.innerHTML=listHTML();
+  const d=$_("lo-detail");if(d){d.innerHTML=detailHTML();d.className="lo-detail"+(LO.sel?" open":"")}
+}
+function shell(){
+  body("inner");
+  const f=[["all","Sab"],["placed","Naye"],["confirmed","Confirmed"],["dispatched","Dispatched"],["delivered","Delivered"],["cancelled","Cancelled"]];
+  $("app").innerHTML='<div class="crumb"><a href="#/">Home</a> / Admin</div><section class="adm lo-wide"><h2>Admin Portal <small>🔐 OTP Protected</small></h2><div class="tabs">'+tabsHTML()+'</div>'+
+  `<div class="ac"><div class="row" style="flex-wrap:wrap;gap:8px"><b>📥 Live Orders</b><span class="lo-bar"><button class="abtn s" onclick="loRefresh()">↻ Refresh</button><button class="abtn s" id="lo-snd" onclick="loSound()">${LO.snd?"🔔 Sound ON":"🔕 Sound OFF"}</button></span></div><div id="lo-status" style="margin-top:6px"></div></div>
+  <div class="lo-stats" id="lo-stats"></div>
+  <div class="ac"><input id="lo-q" placeholder="🔎 Order ID / naam / phone / UTR" value="${e(LO.q)}" oninput="LO.q=this.value;loList()"><div class="lo-filters">${f.map(x=>`<button class="${LO.f===x[0]?"on":""}" data-f="${x[0]}" onclick="loFilter('${x[0]}')">${x[1]}</button>`).join("")}<button class="${LO.t==="all"?"on":""}" onclick="LO.t='all';loRe()">Retail+Wholesale</button><button class="${LO.t==="rt"?"on":""}" onclick="LO.t='rt';loRe()">🛍 Retail</button><button class="${LO.t==="wh"?"on":""}" onclick="LO.t='wh';loRe()">🏭 Wholesale</button><button class="${LO.today?"on":""}" onclick="LO.today=!LO.today;loRe()">📅 Aaj</button></div></div>
+  <div class="lo-grid"><div class="lo-list" id="lo-list"></div><div class="lo-detail" id="lo-detail"></div></div></section>`;
+  paint();
+}
+window.loRe=()=>{shell()};
+window.loList=()=>{const c=$_("lo-list");if(c)c.innerHTML=listHTML()};
+window.loFilter=k=>{LO.f=k;shell()};
+window.loSel=id=>{LO.sel=id;LO.fresh.delete(id);LO.inv=false;badge();paint();const l=$_("lo-detail");if(l&&innerWidth>820)l.scrollTop=0};
+window.loClose=()=>{LO.sel="";paint()};
+window.loSound=()=>{LO.snd=!LO.snd;try{localStorage.setItem(SND_KEY,LO.snd?"1":"0")}catch(_){}const b=$_("lo-snd");if(b)b.textContent=LO.snd?"🔔 Sound ON":"🔕 Sound OFF";if(LO.snd)beep()};
+window.loStage=(id,st)=>{try{setOrderStage(id,st)}catch(x){toast2("Error: "+x.message)}setTimeout(()=>{if(onTab())paint();poll()},1800)};
+window.loDelete=id=>{deleteOrder(id);LO.sel="";setTimeout(()=>{if(onTab())paint()},300)};
+window.loCopy=t=>{const ok=()=>toast2("Copy ho gaya ✓");try{navigator.clipboard.writeText(t).then(ok,()=>prompt("Copy kijiye:",t))}catch(_){prompt("Copy kijiye:",t)}};
+
+/* ---------- wiring ---------- */
+T3.splice(0,0,["liveorders","📥 Live Orders"]);
+if(typeof tab!=="undefined"&&tab==="orders")tab="liveorders";
+const oldAdmin=window.admin;
+window.admin=function(){if(tab==="liveorders"){shell();if(LO.st==="init"||Date.now()-LO.last>4000)poll();return}return oldAdmin.apply(this,arguments)};
+if(typeof window.adminV3==="function"){const oldV3=window.adminV3;window.adminV3=function(){if(tab==="liveorders"){shell();return}return oldV3.apply(this,arguments)}}
+(function loop(){const authed=!!(window.nkAdminToken&&window.nkAdminToken()),adm=(location.hash||"").indexOf("#/admin")===0;if(authed&&adm)poll();setTimeout(loop,onTab()?6000:20000)})();
+  /* ---------- Back button (top of every inner page, in the crumb) ---------- */
+  (function(){
+    function goBack(){
+      var h=(location.hash||"#/").split("/");
+      if(h[1]==="c"&&h[2]){ location.hash="#/s/"+h[2]; }
+      else if(h[1]==="billing"){ location.hash="#/cart"; }
+      else if(h[1]==="cart"||h[1]==="done"||h[1]==="s"){ location.hash="#/"; }
+      else if(history.length>1){ history.back(); }
+      else{ location.hash="#/"; }
+    }
+    function addBack(){
+      var c=document.querySelector("#app .crumb");
+      if(!c||c.querySelector(".nk-back"))return;
+      var b=document.createElement("button");
+      b.className="nk-back"; b.type="button"; b.textContent="\u2190 Back";
+      b.style.cssText="margin-right:10px;padding:6px 12px;border-radius:999px;border:1px solid #c9a24b;background:#0d3b42;color:#f5e9c9;font:600 13px/1 inherit;cursor:pointer;letter-spacing:.02em;text-transform:none";
+      b.onclick=goBack;
+      c.insertBefore(b,c.firstChild);
+    }
+    var app=document.getElementById("app");
+    if(app&&window.MutationObserver){ new MutationObserver(function(){ addBack(); }).observe(app,{childList:true,subtree:true}); }
+    addEventListener("hashchange",function(){ setTimeout(addBack,60); });
+    addBack();
+  })();
+setTimeout(poll,1200);
+addEventListener("hashchange",()=>{if((location.hash||"").indexOf("#/admin")===0)setTimeout(poll,500)});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&(location.hash||"").indexOf("#/admin")===0)poll()});
+})();
+</script>
+
+<script>
+/* ===== Live Admin Settings Sync (v10.7): Admin change -> sab customers ko live ===== */
+(function(){
+  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc"];
+  var fetching=false;
+  function isAuthed(){ try{ if(typeof window.adminAuthed==="function") return window.adminAuthed(); }catch(_){} try{ var s=JSON.parse(localStorage.getItem("nk_admin_v10")||"null"); return !!(s&&s.t&&Date.now()-s.t<12*60*60*1000); }catch(_){ return false; } }
+  function adminToken(){ try{ return window.nkAdminToken?window.nkAdminToken():""; }catch(_){ return ""; } }
+  function localAt(){ return (A&&A._settingsAt)||0; }
+  function publicSettings(){ var out={}; KEYS.forEach(function(k){ if(A[k]!==undefined) out[k]=A[k]; }); return out; }
+  function hasLocalSettings(){ return KEYS.some(function(k){ var v=A[k]; return v!==undefined && v!==null && (typeof v!=="object" || Object.keys(v).length); }); }
+  function applyPricesToD(){
+    window._nkAdded=window._nkAdded||{cats:{},secs:{},items:{}};
+    try{ D.cats.forEach(function(c,ci){ c.items.forEach(function(x,ii){ var k=ci+"-"+ii; if(A.prices&&A.prices[k]!=null) x.p=+A.prices[k]; if(A.dp&&A.dp[k]!=null) x.dp=+A.dp[k]; }); }); }catch(_){}
+    try{
+      var madd=(A.madd&&A.madd.cats)||[], maddIt=(A.madd&&A.madd.items)||[];
+      // added marble categories: add new, drop ones the admin deleted
+      madd.forEach(function(c){ if(!D.cats.some(function(x){return x.name===c.name})){ D.cats.push(c); _nkAdded.cats[c.name]=1; } });
+      D.cats=D.cats.filter(function(x){ return !_nkAdded.cats[x.name] || madd.some(function(c){return c.name===x.name}); });
+      // added marble items: add new, drop ones the admin deleted
+      maddIt.forEach(function(a){ var cc=D.cats[a.ci]; if(cc&&a.item&&!cc.items.some(function(x){return x.name===a.item.name})){ cc.items.push(a.item); _nkAdded.items[a.ci+"|"+a.item.name]=1; } });
+      D.cats.forEach(function(c,ci){ c.items=c.items.filter(function(x){ var k=ci+"|"+x.name; return !_nkAdded.items[k] || maddIt.some(function(a){return a.ci===ci&&a.item&&a.item.name===x.name}); }); });
+    }catch(_){}
+    try{
+      var ns=A.newSecs||[];
+      ns.forEach(function(s){ if(!D.secs.some(function(x){return x[0]==s[0]})){ D.secs.push(s); _nkAdded.secs[s[0]]=1; } });
+      D.secs=D.secs.filter(function(x){ return !_nkAdded.secs[x[0]] || ns.some(function(s){return s[0]==x[0]}); });
+    }catch(_){}
+  }
+  function safePage(){ var h=location.hash||"#/"; return !(h.indexOf("#/admin")===0||h.indexOf("#/cart")===0||h.indexOf("#/billing")===0||h.indexOf("#/done")===0||h.indexOf("#/me")===0||h.indexOf("#/wholesale")===0); }
+  function writeLocal(){ try{ localStorage.setItem("nkAdminDemo", JSON.stringify(A)); }catch(_){} }
+  function applySettings(s, at){
+    if(!s||typeof s!=="object") return false;
+    var changed=false;
+    KEYS.forEach(function(k){ if(s[k]!==undefined){ A[k]=s[k]; changed=true; } });
+    if(!changed) return false;
+    A._settingsAt=at||0;
+    applyPricesToD();
+    writeLocal();
+    return true;
+  }
+  window._nkSyncSettings=function(){
+    if(fetching) return; fetching=true;
+    fetch("/api/settings",{cache:"no-store"}).then(function(r){return r.json();}).then(function(j){
+      fetching=false;
+      if(!j||!j.ok||!j.settings) return;
+      if(j.updatedAt && j.updatedAt<=localAt()) return;
+      var had=applySettings(j.settings, j.updatedAt||0);
+      if(had && safePage()){ try{ route(); }catch(_){} }
+    }).catch(function(){ fetching=false; });
+  };
+  var pushTimer=null;
+  window._nkPushSettings=function(){
+    if(!isAuthed()) return;
+    if(pushTimer) clearTimeout(pushTimer);
+    pushTimer=setTimeout(function(){
+      var tok=adminToken(); if(!tok) return;
+      fetch("/api/admin/settings",{method:"POST",headers:{"Content-Type":"application/json","x-admin-token":tok},body:JSON.stringify({settings: publicSettings()})}).then(function(r){
+        if(r.status===401){ try{ localStorage.removeItem("nk_admin_v10"); }catch(_){} return null; }
+        return r.json();
+      }).then(function(j){
+        if(j&&j.ok&&j.updatedAt){ A._settingsAt=j.updatedAt; writeLocal(); }
+      }).catch(function(){});
+    },1500);
+  };
+  function selfHeal(){
+    if(!isAuthed() || !hasLocalSettings()) return;
+    fetch("/api/settings/meta",{cache:"no-store"}).then(function(r){return r.json();}).then(function(m){
+      if(m&&m.ok&&(m.updatedAt||0)===0) window._nkPushSettings();
+    }).catch(function(){});
+  }
+  function init(){
+    fetch("/api/settings/meta",{cache:"no-store"}).then(function(r){return r.json();}).then(function(m){
+      var serverAt=(m&&m.ok)?(m.updatedAt||0):0;
+      if(isAuthed()){
+        if(serverAt===0 && hasLocalSettings()){ window._nkPushSettings(); return; }
+        if(serverAt>localAt()){ window._nkSyncSettings(); return; }
+        return;
+      }
+      if(serverAt>localAt()) window._nkSyncSettings();
+    }).catch(function(){ if(!isAuthed()) window._nkSyncSettings(); });
+    setInterval(function(){
+      fetch("/api/settings/meta",{cache:"no-store"}).then(function(r){return r.json();}).then(function(m){
+        if(!m||!m.ok) return;
+        if((m.updatedAt||0)===0){ selfHeal(); return; }
+        if(m.updatedAt&&m.updatedAt>localAt()) window._nkSyncSettings();
+      }).catch(function(){});
+    },10000);
+    // after a fresh admin login (new token), re-push local settings if the
+    // server lost them (a Render restart also wipes the server-side token)
+    try{
+      if(typeof window.adVerifyOtp==="function" && !window.adVerifyOtp._nkWrapped){
+        var _origVerify=window.adVerifyOtp;
+        var wrapped=function(){ var r=_origVerify.apply(this, arguments); Promise.resolve(r).then(function(){ setTimeout(selfHeal, 800); }); return r; };
+        wrapped._nkWrapped=true;
+        window.adVerifyOtp=wrapped;
+      }
+    }catch(_){}
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",init); else init();
 })();
 </script>
 </body></html>

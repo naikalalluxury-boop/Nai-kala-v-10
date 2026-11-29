@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import PDFDocument from "pdfkit";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8000;
@@ -45,38 +46,39 @@ const BREVO_KEY = process.env.BREVO_API_KEY || "";
 // Brevo sender: the verified sender in the Brevo account (Nai Kala account = ADMIN_EMAIL).
 const BREVO_SENDER = (process.env.BREVO_SENDER || ADMIN_EMAIL).trim().toLowerCase();
 
-async function viaResend(to, subject, text, html) {
+async function viaResend(to, subject, text, html, attachments) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify(Object.assign({ from: process.env.MAIL_FROM || "Nai Kala <onboarding@resend.dev>", to: [to], subject, text }, html ? { html } : {})),
+    body: JSON.stringify(Object.assign({ from: process.env.MAIL_FROM || "Nai Kala <onboarding@resend.dev>", to: [to], subject, text }, html ? { html } : {}, (attachments && attachments.length) ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.content })) } : {})),
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) throw new Error(`resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
-async function viaBrevo(to, subject, text, html) {
+async function viaBrevo(to, subject, text, html, attachments) {
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": BREVO_KEY, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(Object.assign({ sender: { name: "Nai Kala", email: BREVO_SENDER }, to: [{ email: to }], subject, textContent: text }, html ? { htmlContent: html } : {})),
+    body: JSON.stringify(Object.assign({ sender: { name: "Nai Kala", email: BREVO_SENDER }, to: [{ email: to }], subject, textContent: text }, html ? { htmlContent: html } : {}, (attachments && attachments.length) ? { attachment: attachments.map((a) => ({ name: a.filename, content: a.content })) } : {})),
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) throw new Error(`brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
 // toAdmin=true: Resend first, then Brevo. Otherwise: Brevo first, then Resend.
 // Gmail SMTP is NOT used — Render free blocks outbound SMTP ports 25/465/587.
-async function sendMail(to, subject, text, toAdmin = false, html = "") {
+async function sendMail(to, subject, text, toAdmin = false, html = "", attachments = []) {
   const R = RESEND_KEY ? ["resend", viaResend] : null;
   const B = BREVO_KEY ? ["brevo", viaBrevo] : null;
   const chain = (toAdmin ? [R, B] : [B, R]).filter(Boolean);
   if (!chain.length) {
     console.log(`\n[DEV MAIL -> ${to}]\nSubject: ${subject}\n${text}\n`);
     if (html) console.log(`[DEV MAIL html invoice: ${html.length} chars]`);
+    if (attachments && attachments.length) console.log(`[DEV MAIL attachments: ${attachments.map((a) => a.filename + " (" + a.content.length + " b64 chars)").join(", ")}]`);
     return "console";
   }
   let last;
   for (const [name, fn] of chain) {
-    try { await fn(to, subject, text, html); return name; }
+    try { await fn(to, subject, text, html, attachments); return name; }
     catch (e) { last = e; console.error(`mail via ${name} failed:`, e.message); }
   }
   throw last;
@@ -149,6 +151,27 @@ const ORDERS_FILE = path.join(__dirname, "data", "orders.json");
 let serverOrders = [];
 try { const raw = fs.readFileSync(ORDERS_FILE, "utf8"); const arr = JSON.parse(raw); if (Array.isArray(arr)) serverOrders = arr; } catch (_) {}
 function persistOrders() { try { fs.mkdirSync(path.dirname(ORDERS_FILE), { recursive: true }); fs.writeFileSync(ORDERS_FILE, JSON.stringify(serverOrders)); } catch (e) { console.error("orders persist failed:", e.message); } }
+
+/* ---------- public settings store: Admin changes go live for all customers ---------- */
+const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
+const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc"];
+let serverSettings = { updatedAt: 0, data: {} };
+try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
+function persistSettings() { try { fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(serverSettings)); } catch (e) { console.error("settings persist failed:", e.message); } }
+function pickSettings(input) {
+  const out = {};
+  if (!input || typeof input !== "object") return out;
+  for (const k of SETTINGS_KEYS) { if (input[k] !== undefined) out[k] = input[k]; }
+  return out;
+}
+function saveSettingsApi(req, body) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const picked = pickSettings(body && body.settings);
+  if (!Object.keys(picked).length) return { status: 400, body: { ok: false, error: "Koi setting nahi mili" } };
+  serverSettings = { updatedAt: Date.now(), data: picked };
+  persistSettings();
+  return { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt } };
+}
 function storeOrder(o) {
   if (!o || !o.id) return false;
   if (serverOrders.find((x) => x.id === o.id)) return false;
@@ -163,6 +186,13 @@ function listOrders(req) {
   const exp = tok && adminTokens.get(tok);
   if (!exp || exp < Date.now()) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
   return { status: 200, body: { ok: true, orders: serverOrders.slice().reverse() } };
+}
+function trackOrderApi(req, url) {
+  const id = String(url.searchParams.get("id") || "").trim().slice(0, 40);
+  if (!id) return { status: 400, body: { ok: false } };
+  const rec = serverOrders.find((x) => x.id === id);
+  if (!rec) return { status: 200, body: { ok: false } };
+  return { status: 200, body: { ok: true, id: rec.id, stage: rec.stage || "placed" } };
 }
 /* ---------- admin order actions: stage + cancel (real mails to customer) ---------- */
 function requireAdmin(req) {
@@ -238,6 +268,75 @@ async function deleteOrderApi(req, body) {
   serverOrders.splice(idx, 1); persistOrders();
   return { status: 200, body: { ok: true, id } };
 }
+/* ---------- invoice PDF (admin Gmail copy) : order + payment screenshot ---------- */
+function makeInvoicePDF(o) {
+  return new Promise((resolve) => {
+    let doc;
+    try { doc = new PDFDocument({ size: "A4", margin: 50 }); } catch (e) { return resolve(null); }
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", () => resolve(null));
+    try {
+      const c = (o.customer && typeof o.customer === "object") ? o.customer : {};
+      const items = Array.isArray(o.items) ? o.items : [];
+      const rs = (n) => "Rs. " + (Number(n) || 0).toLocaleString("en-IN");
+      const dt = o.date ? new Date(o.date) : new Date();
+      doc.fontSize(22).fillColor("#0d3b42").text("Nai Kala", { align: "center" });
+      doc.fontSize(10).fillColor("#5d625f").text("White Marble Decor  |  WhatsApp +91 83687 00294  |  adminnaikala8@gmail.com", { align: "center" });
+      doc.moveDown(0.6);
+      doc.fontSize(16).fillColor("#1c1b18").text("INVOICE", { align: "center" });
+      doc.moveDown(0.6);
+      doc.fontSize(11).fillColor("#1c1b18");
+      doc.text("Order ID: " + cleanStr(o.id, 40));
+      doc.text("Date: " + dt.toLocaleString("en-IN"));
+      doc.text("Payment: " + cleanStr(o.method, 80));
+      if (o.utr) doc.text("UTR: " + cleanStr(o.utr, 40));
+      doc.moveDown(0.5);
+      doc.fontSize(12).text("Bill To:");
+      doc.fontSize(11);
+      doc.text(cleanStr(c.name, 80) || "Customer");
+      if (c.phone) doc.text("Phone: " + cleanStr(c.phone, 20));
+      if (c.email) doc.text("Email: " + cleanStr(c.email, 200));
+      const addr = [cleanStr(c.address, 300), cleanStr(c.city, 80), cleanStr(c.pin, 10)].filter(Boolean).join(", ");
+      if (addr) doc.text("Address: " + addr);
+      doc.moveDown(0.7);
+      // items table (one line per item)
+      doc.fontSize(11).fillColor("#0d3b42").text("Items", { underline: true });
+      doc.fillColor("#1c1b18");
+      let y = doc.y + 4;
+      items.slice(0, 50).forEach((x) => {
+        const name = cleanStr(x.name, 60), qty = Math.max(1, Number(x.qty) || 1), price = Number(x.price) || 0;
+        doc.text(name, 50, y, { width: 280 });
+        doc.text("x" + qty, 340, y, { width: 40 });
+        doc.text(rs(price * qty), 430, y, { width: 80, align: "right" });
+        y += 16;
+        if (y > 720) { doc.addPage(); y = 60; }
+      });
+      doc.y = y + 6;
+      doc.text("Subtotal: " + rs(o.subtotal != null ? o.subtotal : o.total), { align: "right" });
+      if (Number(o.discount) > 0) doc.text("Discount: -" + rs(o.discount), { align: "right" });
+      if (Number(o.delivery) > 0) doc.text("Delivery: " + rs(o.delivery), { align: "right" });
+      doc.fontSize(13).text("Total: " + rs(o.total), { align: "right" });
+      doc.moveDown(0.5);
+      doc.fontSize(10).fillColor("#5d625f").text("Thank you for shopping with Nai Kala. Track your order on the site with your Order ID.", { align: "center" });
+      // payment screenshot on its own page (if one was uploaded)
+      if (o.shot && typeof o.shot === "string") {
+        const m = o.shot.match(/^data:image\/(jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/);
+        if (m) {
+          try {
+            const buf = Buffer.from(m[2], "base64");
+            doc.addPage();
+            doc.fontSize(13).fillColor("#1c1b18").text("Payment Screenshot", { align: "center" });
+            doc.moveDown(0.5);
+            doc.image(buf, 70, doc.y, { width: 450, align: "center" });
+          } catch (_) { /* image unreadable - invoice still valid without it */ }
+        }
+      }
+    } catch (e) { try { doc.end(); } catch (_) {} return resolve(null); }
+    doc.end();
+  });
+}
 async function handleOrder(body) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
   if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
@@ -260,8 +359,13 @@ async function handleOrder(body) {
   lines.push(`Date: ${cleanStr(o.date, 40) || new Date().toISOString()}`);
   let viaAdmin = null, viaCustomer = null;
   const NL = String.fromCharCode(10);
+  let pdfAtt = [];
   try {
-    viaAdmin = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join(NL), true, invoiceHtml);
+    const pdfBuf = await makeInvoicePDF(o);
+    if (pdfBuf && pdfBuf.length > 500) pdfAtt = [{ filename: "Nai-Kala-Invoice-" + cleanStr(o.id, 40) + ".pdf", content: pdfBuf.toString("base64") }];
+  } catch (e) { console.error(`[order ${cleanStr(o.id, 40)}] invoice pdf failed:`, e.message); }
+  try {
+    viaAdmin = await sendMail(ADMIN_EMAIL, `New order ${cleanStr(o.id, 40)}`, lines.join(NL), true, invoiceHtml, pdfAtt);
     console.log(`[order ${cleanStr(o.id, 40)}] mail via ${viaAdmin}`);
   } catch (e) {
     console.error(`[order ${cleanStr(o.id, 40)}] mail failed:`, e.message);
@@ -313,6 +417,9 @@ http.createServer(async (req, res) => {
         return sendJson(res, { status: 200, body: { ok: true, mail, admin: mask(ADMIN_EMAIL), contact: CONTACT_EMAIL, orders: serverOrders.length } });
       }
       if (req.method === "GET" && url.pathname === "/api/orders") return sendJson(res, listOrders(req));
+      if (req.method === "GET" && url.pathname === "/api/settings/meta") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, keys: Object.keys(serverSettings.data) } });
+      if (req.method === "GET" && url.pathname === "/api/settings") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, settings: serverSettings.data } });
+      if (req.method === "GET" && url.pathname === "/api/track") return sendJson(res, trackOrderApi(req, url));
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
       if (!sameOrigin(req)) return sendJson(res, { status: 403, body: { ok: false } });
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
@@ -321,6 +428,7 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, await readBody(req, 1000000)));
       if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, await readBody(req, 1000000)));
       if (url.pathname === "/api/order/delete") return sendJson(res, await deleteOrderApi(req, await readBody(req, 2000)));
+      if (url.pathname === "/api/admin/settings") return sendJson(res, saveSettingsApi(req, await readBody(req, 5000000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
