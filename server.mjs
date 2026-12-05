@@ -176,7 +176,7 @@ function storeOrder(o) {
   if (!o || !o.id) return false;
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = (o.customer && typeof o.customer === "object") ? o.customer : {};
-  serverOrders.push({ id: cleanStr(o.id, 40), date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: cleanStr(o.stage, 20), tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: cleanStr(o.shot, 250000), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x) => ({ name: cleanStr(x.name, 120), qty: Math.max(1, Number(x.qty) || 1), price: Number(x.price) || 0 })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10) }, receivedAt: new Date().toISOString() });
+  serverOrders.push({ id: cleanStr(o.id, 40), date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: cleanStr(o.stage, 20), tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: cleanStr(o.shot, 250000), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x) => ({ name: cleanStr(x.name, 120), qty: Math.max(1, Number(x.qty) || 1), price: Number(x.price) || 0 })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 20) }, receivedAt: new Date().toISOString() });
   if (serverOrders.length > 1000) serverOrders.splice(0, serverOrders.length - 1000);
   persistOrders();
   return true;
@@ -223,6 +223,7 @@ async function setOrderStageApi(req, body) {
   if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
   if (!ORDER_STAGES.has(st)) return { status: 400, body: { ok: false, error: "Galat stage" } };
   rec.stage = st; persistOrders();
+  if (st === "confirmed") { awardCredit(rec).catch(function(e){ console.error("credit award failed:", e.message); }); }
   let viaCustomer = null;
   const c = rec.customer || {};
   if (c.email && EMAIL_RE.test(c.email) && st !== "placed") {
@@ -239,7 +240,7 @@ async function cancelOrderApi(req, body) {
   const id = cleanStr(body.id, 40);
   const rec = serverOrders.find((x) => x.id === id);
   if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
-  rec.stage = "cancelled"; persistOrders();
+  rec.stage = "cancelled"; rec.creditBlocked = true; persistOrders();
   let viaCustomer = null;
   const c = rec.customer || {};
   if (c.email && EMAIL_RE.test(c.email)) {
@@ -337,10 +338,62 @@ function makeInvoicePDF(o) {
     doc.end();
   });
 }
-async function handleOrder(body) {
+/* ===== v10.8 security: order validation + customer cancel (2h window, server-side) ===== */
+const CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000; // customer cancel sirf 2 ghante ke andar
+const ORDER_RATE = new Map(); // ip -> [timestamps] — order placement + customer cancel spam guard
+function orderRateLimited(ip) {
+  const now = Date.now(); const arr = (ORDER_RATE.get(ip) || []).filter((t) => now - t < 5 * 60 * 1000);
+  if (arr.length >= 10) return true;
+  arr.push(now); ORDER_RATE.set(ip, arr); return false;
+}
+function validateOrder(o) {
+  if (!Array.isArray(o.items) || o.items.length === 0) return { error: "Cart khaali hai — order place nahi ho sakta", status: 400 };
+  const total = Number(o.total);
+  if (!Number.isFinite(total) || total <= 0) return { error: "Order total galat hai", status: 400 };
+  const mid = String(o.mid || "");
+  if (!mid) return { error: "Payment option chuniye", status: 400 };
+  const utr = String(o.utr || "").trim();
+  if (mid === "upi" || mid === "bank" || mid === "wholesale") {
+    if (!/^\d{12}$/.test(utr)) return { error: "12 digit ka UTR likhiye", status: 400 };
+  } else if (mid === "razorpay") {
+    if (!/^pay_[A-Za-z0-9]{6,}$/.test(utr)) return { error: "Sahi Razorpay Payment ID likhiye", status: 400 };
+  } else if (mid.indexOf("c_") === 0) {
+    if (utr && !/^[A-Za-z0-9]{6,30}$/.test(utr)) return { error: "Sahi UTR / Reference likhiye", status: 400 };
+  }
+  if (mid === "upi" || mid === "bank" || mid === "razorpay" || mid === "wholesale") {
+    const shot = o.shot;
+    if (typeof shot !== "string" || !shot.startsWith("data:image/") || shot.length < 500) return { error: "Payment screenshot upload karna zaroori hai", status: 400 };
+  }
+  if (utr) {
+    const dup = serverOrders.find((x) => x.utr && x.utr === utr && x.id !== o.id);
+    if (dup) return { error: "Ye UTR pehle se use ho chuka hai — dobara check karein", status: 409, duplicateUtr: true };
+  }
+  return null;
+}
+async function cancelCustomerOrderApi(req, body) {
+  if (orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, error: "Bahut saari koshishein — thoda ruk kar dobara try karein" } };
+  const id = cleanStr(body && body.id, 40);
+  const loginId = cleanStr(body && body.loginId, 20);
+  const rec = serverOrders.find((x) => x.id === id);
+  if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
+  if (!rec.customer || !rec.customer.loginId || rec.customer.loginId !== loginId) return { status: 403, body: { ok: false, error: "Ye order aapka nahi hai" } };
+  if (rec.stage === "cancelled") return { status: 400, body: { ok: false, error: "Order pehle se cancelled hai" } };
+  if (rec.stage !== "placed") return { status: 400, body: { ok: false, error: "Order confirm ho chuka hai — cancel nahi ho sakta" } };
+  const placedAt = new Date(rec.receivedAt || rec.date || 0).getTime();
+  if (!placedAt || Date.now() - placedAt > CANCEL_WINDOW_MS) return { status: 400, body: { ok: false, error: "2 ghante ke baad cancel nahi ho sakta" } };
+  rec.stage = "cancelled";
+  rec.creditBlocked = true;
+  persistOrders();
+  try { await notifyAdminStage(rec, "cancelled", null); } catch (_) {}
+  return { status: 200, body: { ok: true, id: rec.id, stage: "cancelled" } };
+}
+async function handleOrder(body, req) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
   if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
-  storeOrder(o);
+  if (req && orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, error: "Bahut saare orders — thoda ruk kar dobara try karein" } };
+  const bad = validateOrder(o);
+  if (bad) return { status: bad.status || 400, body: { ok: false, error: bad.error, duplicateUtr: !!bad.duplicateUtr } };
+  if (!storeOrder(o)) return { status: 409, body: { ok: false, error: "Ye order pehle se place ho chuka hai", duplicate: true } };
   const invoiceHtml = typeof body.invoiceHtml === "string" ? body.invoiceHtml.slice(0, 400000) : "";
   const customerInvoiceHtml = typeof body.customerInvoiceHtml === "string" ? body.customerInvoiceHtml.slice(0, 400000) : "";
   const lines = [];
@@ -374,7 +427,7 @@ async function handleOrder(body) {
     const clines = [];
     clines.push("Namaste " + (cleanStr(c.name, 80) || "customer") + ",");
     clines.push("");
-    clines.push("Aapka order " + cleanStr(o.id, 40) + " confirm ho gaya hai — payment mil gayi hai.");
+    clines.push("Aapka order " + cleanStr(o.id, 40) + " humein mil gaya hai — payment verify hone ke baad order confirm hoga aur aapko mail aayegi.");
     clines.push("Total: " + String(Number(o.total) || 0));
     if (o.utr) clines.push("UTR: " + cleanStr(o.utr, 40));
     clines.push("");
@@ -386,7 +439,7 @@ async function handleOrder(body) {
     clines.push("Dhanyavaad,");
     clines.push("Nai Kala");
     try {
-      viaCustomer = await sendMail(c.email, `Nai Kala — Order ${cleanStr(o.id, 40)} Confirmed`, clines.join(NL), false, customerInvoiceHtml || invoiceHtml);
+      viaCustomer = await sendMail(c.email, `Nai Kala — Order ${cleanStr(o.id, 40)} Received`, clines.join(NL), false, customerInvoiceHtml || invoiceHtml);
       console.log(`[order ${cleanStr(o.id, 40)}] customer mail via ${viaCustomer}`);
     } catch (e) {
       console.error(`[order ${cleanStr(o.id, 40)}] customer mail failed:`, e.message);
@@ -395,7 +448,85 @@ async function handleOrder(body) {
   return { status: 200, body: { ok: true, id: cleanStr(o.id, 40), mail: { admin: viaAdmin, customer: viaCustomer } } };
 }
 
+/* ---------- credits / loyalty: 1 credit per owner-confirmed order >= Rs 600 ---------- */
+const CREDITS_FILE = path.join(__dirname, "data", "credits.json");
+const CREDIT_MIN_TOTAL = 600, CREDIT_TARGET = 10;
+let credits = {};
+try { const raw = fs.readFileSync(CREDITS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object") credits = obj; } catch (_) {}
+function persistCredits() { try { fs.mkdirSync(path.dirname(CREDITS_FILE), { recursive: true }); fs.writeFileSync(CREDITS_FILE, JSON.stringify(credits)); } catch (e) { console.error("credits persist failed:", e.message); } }
+function creditKey(id) { return String(id || "").trim().slice(0, 20); }
+async function awardCredit(rec) {
+  if (!rec || rec.stage !== "confirmed") return;
+  if (rec.tier === "wholesaler" || rec.mid === "wholesale") return; // retail loyalty only
+  if (rec.credited) return; // ek order ka credit sirf ek baar
+  if (rec.creditBlocked) return; // cancelled order kabhi credit nahi kamata
+  if (Number(rec.total) < CREDIT_MIN_TOTAL) return;
+  const c = rec.customer || {};
+  const loginId = creditKey(c.loginId);
+  if (!loginId) return;
+  rec.credited = true; persistOrders();
+  const r = credits[loginId] || (credits[loginId] = { loginId, name: "", username: "", email: "", phone: "", credits: 0, giftPending: false, giftsGiven: 0, creditedOrderIds: [], updatedAt: Date.now() });
+  r.name = cleanStr(c.name, 80) || r.name;
+  r.email = cleanStr(c.email, 200).toLowerCase() || r.email;
+  r.phone = cleanStr(c.phone, 20) || r.phone;
+  r.credits = Math.max(0, Number(r.credits) || 0) + 1;
+  if (!Array.isArray(r.creditedOrderIds)) r.creditedOrderIds = [];
+  r.creditedOrderIds.push(rec.id);
+  r.updatedAt = Date.now();
+  let giftNow = false;
+  if (r.credits >= CREDIT_TARGET && !r.giftPending) { r.giftPending = true; giftNow = true; }
+  persistCredits();
+  if (giftNow) { await notifyGiftPending(loginId, r, rec.id); }
+}
+async function notifyGiftPending(loginId, r, orderId) {
+  const NL = String.fromCharCode(10);
+  const text = ["Nai Kala — Credit pura ho gaya! (FREE Taj Mahal 3 inch gift pending)", "", "Customer: " + (r.name || "") + " (" + loginId + ")" + (r.username ? " @" + r.username : ""), "Phone: " + (r.phone || ""), "Email: " + (r.email || ""), "Credits: " + String(Number(r.credits) || 0) + "/10", "", "Is customer ke 10 credits pure ho gaye hain — inhe FREE Taj Mahal (3 inch) gift dena hai.", "Admin panel (Credits tab) me jaakar 'Gift diya' dabayein jab gift de dein.", "", "Order: " + (orderId || "")].join(NL);
+  try { const via = await sendMail(ADMIN_EMAIL, "Nai Kala — Credit pura! " + (r.name || loginId) + " — FREE Taj Mahal (3 inch) gift pending", text, true); console.log("[credits " + loginId + "] 10/10 gift mail via " + via); } catch (e) { console.error("[credits " + loginId + "] gift mail failed:", e.message); }
+}
+function getCreditsApi(req, url) {
+  const loginId = creditKey(url.searchParams.get("loginId"));
+  const email = String(url.searchParams.get("email") || "").trim().toLowerCase().slice(0, 200);
+  const username = cleanStr(url.searchParams.get("username"), 20);
+  if (!loginId) return { status: 400, body: { ok: false, error: "Login ID chahiye" } };
+  const rec = credits[loginId];
+  if (rec) {
+    if (username && !rec.username) { rec.username = username; persistCredits(); }
+    if (rec.email && email && rec.email !== email) return { status: 403, body: { ok: false, error: "Ye credits aapke nahi hain" } };
+    if (rec.email && !email) return { status: 403, body: { ok: false, error: "Email verify karein" } };
+    return { status: 200, body: { ok: true, loginId, name: rec.name || "", username: rec.username || "", credits: Number(rec.credits) || 0, giftPending: !!rec.giftPending, giftsGiven: Number(rec.giftsGiven) || 0, target: CREDIT_TARGET, minTotal: CREDIT_MIN_TOTAL } };
+  }
+  const ord = serverOrders.find((x) => x.customer && x.customer.loginId === loginId);
+  if (ord && ord.customer.email && email && ord.customer.email !== email) return { status: 403, body: { ok: false, error: "Ye credits aapke nahi hain" } };
+  return { status: 200, body: { ok: true, loginId, name: (ord && ord.customer.name) || "", username: username || "", credits: 0, giftPending: false, giftsGiven: 0, target: CREDIT_TARGET, minTotal: CREDIT_MIN_TOTAL } };
+}
+function listCreditsApi(req) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const list = Object.values(credits).map((r) => ({ loginId: r.loginId, name: r.name || "", username: r.username || "", email: r.email || "", phone: r.phone || "", credits: Number(r.credits) || 0, giftPending: !!r.giftPending, giftsGiven: Number(r.giftsGiven) || 0, updatedAt: r.updatedAt || 0 }));
+  list.sort((a, b) => (b.giftPending - a.giftPending) || (b.credits - a.credits));
+  return { status: 200, body: { ok: true, credits: list, target: CREDIT_TARGET, minTotal: CREDIT_MIN_TOTAL } };
+}
+async function giftGivenApi(req, body) {
+  if (!requireAdmin(req)) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const loginId = creditKey(body && body.loginId);
+  const rec = loginId && credits[loginId];
+  if (!rec) return { status: 404, body: { ok: false, error: "Customer nahi mila" } };
+  if (!rec.giftPending) return { status: 400, body: { ok: false, error: "Is customer ka gift pending nahi hai" } };
+  rec.credits = Math.max(0, (Number(rec.credits) || 0) - CREDIT_TARGET); // bache hue credits agle cycle me carry hote hain
+  rec.creditedOrderIds = [];
+  rec.giftsGiven = (Number(rec.giftsGiven) || 0) + 1;
+  rec.giftPending = rec.credits >= CREDIT_TARGET; // 20+ credits the to dusra gift turant pending
+  rec.updatedAt = Date.now();
+  persistCredits();
+  if (rec.giftPending) { notifyGiftPending(loginId, rec, "").catch(function(e){ console.error("gift mail failed:", e.message); }); }
+  return { status: 200, body: { ok: true, loginId, credits: rec.credits, giftsGiven: rec.giftsGiven, giftPending: rec.giftPending } };
+}
+
 /* ---------- http ---------- */
+/* ===== SPLIT HOSTING (CORS): frontend Vercel par, backend Render par =====
+   NK_CORS_ORIGINS me frontend ka link daalna, e.g. "https://nai-kala.vercel.app".
+   Khaali ho to CORS bilkul band rehta hai — behavior aaj jaisa hi rahega. */
+const NK_CORS_ORIGINS = ["https://nai-kala.vercel.app"]; // LIVE FRONTEND — Vercel (nai-kala.vercel.app)
+const corsOrigin = (req) => { const o = String(req.headers.origin || ""); if (!o) return ""; return NK_CORS_ORIGINS.filter(Boolean).includes(o) ? o : ""; };
 const sameOrigin = (req) => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
 const readBody = (req, max = 1e6) => new Promise((resolve) => {
   let n = 0; const chunks = [];
@@ -409,6 +540,8 @@ const clientIp = (req) => String(req.headers["x-forwarded-for"] || "").split(","
 http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
+  const co = corsOrigin(req);
+  if (co) { res.setHeader("Access-Control-Allow-Origin", co); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-admin-token"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); }
   const url = new URL(req.url, "http://x");
   try {
     if (url.pathname.startsWith("/api/")) {
@@ -420,14 +553,19 @@ http.createServer(async (req, res) => {
       if (req.method === "GET" && url.pathname === "/api/settings/meta") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, keys: Object.keys(serverSettings.data) } });
       if (req.method === "GET" && url.pathname === "/api/settings") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, settings: serverSettings.data } });
       if (req.method === "GET" && url.pathname === "/api/track") return sendJson(res, trackOrderApi(req, url));
+      if (req.method === "GET" && url.pathname === "/api/credits") return sendJson(res, getCreditsApi(req, url));
+      if (req.method === "GET" && url.pathname === "/api/credits/list") return sendJson(res, listCreditsApi(req));
+      if (req.method === "OPTIONS" && co) { res.writeHead(204); return res.end(); }
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
-      if (!sameOrigin(req)) return sendJson(res, { status: 403, body: { ok: false } });
+      if (!sameOrigin(req) && !co) return sendJson(res, { status: 403, body: { ok: false } });
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(await readBody(req, 2000), clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, verifyOtp(await readBody(req, 2000)));
-      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 1000000)));
+      if (url.pathname === "/api/order") return sendJson(res, await handleOrder(await readBody(req, 1000000), req));
+      if (url.pathname === "/api/order/cancel-customer") return sendJson(res, await cancelCustomerOrderApi(req, await readBody(req, 2000)));
       if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, await readBody(req, 1000000)));
       if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, await readBody(req, 1000000)));
       if (url.pathname === "/api/order/delete") return sendJson(res, await deleteOrderApi(req, await readBody(req, 2000)));
+      if (url.pathname === "/api/credits/gift-given") return sendJson(res, await giftGivenApi(req, await readBody(req, 2000)));
       if (url.pathname === "/api/admin/settings") return sendJson(res, saveSettingsApi(req, await readBody(req, 5000000)));
       return sendJson(res, { status: 404, body: { ok: false } });
     }
