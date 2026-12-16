@@ -1,0 +1,36 @@
+{
+  "name": "Nai Kala — नई कला",
+  "short_name": "Nai Kala",
+  "description": "White marble décor by Nai Kala.",
+  "lang": "en-IN",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#7a1f1f",
+  "background_color": "#fff6e8",
+  "categories": [
+    "shopping"
+  ],
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "icon-maskable-512.png",
+      "type": "image/png"
+    }
+  ]
+}

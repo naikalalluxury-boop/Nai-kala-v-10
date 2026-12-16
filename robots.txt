@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://naikala.new.tg/sitemap.xml
