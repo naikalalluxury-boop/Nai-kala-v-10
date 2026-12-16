@@ -984,7 +984,9 @@ function storeOrder(o, linkedCustomer) {
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = isPlainObject(o.customer) ? o.customer : {};
   const saleSnap = orderSaleSnapshot(o); // checked, never blocking (see sale campaigns)
-  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => ({ k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))), price: Number(x.price) || 0, saleId: saleSnap.lineSaleIds[i] || "" })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
+  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => ({ k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))), price: Number(x.price) || 0, saleId: saleSnap.lineSaleIds[i] || "" })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), state: cleanStr(c.state, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
+  // Cancel/refund state is server-owned; client values are never copied.
+  Object.assign(rec, { cancelledBy: "", cancelReasonCode: "", cancelReason: "", cancelNote: "", cancelledAt: "", stageBeforeCancel: "", refundStatus: "", refundAmount: 0, refundReference: "", refundSentAt: "" });
   // Account link is server-set from a valid customer session only. A
   // client-sent customerId is never copied, and an unproven NKC loginId is
   // dropped so credits/cancel cannot be claimed for someone else. Legacy
@@ -1041,6 +1043,93 @@ function trackOrderApi(req, url) {
 // delivered and cancelled are terminal; jumps and reversals are rejected.
 const STAGE_NEXT = { placed: ["confirmed"], confirmed: ["dispatched"], dispatched: ["delivered"], delivered: [], cancelled: [] };
 const CANCELLABLE = new Set(["placed", "confirmed"]);
+/* ---------- cancellation + manual refund contract (2026-12-16) ----------
+   Customer may cancel a placed or confirmed order at any age, but never
+   after dispatch. Labels are always derived here from a whitelisted code;
+   a client-sent label is ignored. cancelNote is Admin-only and is never
+   put in a customer payload or customer mail. Refunds are sent manually
+   by the owner (UPI) -- nothing here is automatic or instant. */
+const CUSTOMER_CANCEL_REASONS = { mistake: "Ordered by mistake", wrong_item_address: "Wrong item or address", no_longer_needed: "No longer needed", delivery_time: "Delivery time does not suit me", price_payment: "Price or payment issue", other: "Other" };
+const ADMIN_CANCEL_REASONS = { customer_requested: "Customer requested cancellation", payment_not_received: "Payment not received / UTR mismatch", out_of_stock_damaged: "Item out of stock or damaged", address_contact: "Address or contact issue", duplicate_test: "Duplicate or test order", other: "Other" };
+function cleanCancelText(v, n) {
+  if (typeof v !== "string") return "";
+  let out = "";
+  for (const ch of v) { const c = ch.codePointAt(0); out += (c < 32 || c === 127) ? " " : ch; }
+  return out.trim().slice(0, n).trim();
+}
+function validateCancelReason(body, reasons) {
+  const code = (body && typeof body.reasonCode === "string") ? body.reasonCode.trim() : "";
+  if (!Object.prototype.hasOwnProperty.call(reasons, code)) return { error: "Cancellation reason chuniye" };
+  if (body.note !== undefined && typeof body.note !== "string") return { error: "Cancellation note galat hai" };
+  const note = cleanCancelText(body.note, 500);
+  if (code === "other" && note.length < 3) return { error: "Other ke liye note likhiye (kam se kam 3 akshar)" };
+  return { code, label: reasons[code], note };
+}
+function refundForCancel(rec, stageBeforeCancel, by, code) {
+  const total = Math.max(0, Number(rec.total) || 0);
+  if (billIsCod(rec)) return { refundStatus: "not_due", refundAmount: 0 }; // no money was taken
+  // Owner-confirmed money is always a full manual refund, even if the owner
+  // then picks payment_not_received / duplicate_test (contradictory code).
+  if (rec.verified === true || stageBeforeCancel === "confirmed") return { refundStatus: "pending", refundAmount: total };
+  if (by === "admin" && (code === "payment_not_received" || code === "duplicate_test")) return { refundStatus: "not_due", refundAmount: 0 };
+  if (rec.shot || rec.screenshot || rec.utr) return { refundStatus: "check", refundAmount: total }; // proof sent, not yet verified
+  return { refundStatus: "not_due", refundAmount: 0 };
+}
+function applyCancellation(rec, by, v) {
+  const stageBeforeCancel = rec.stage;
+  const refund = refundForCancel(rec, stageBeforeCancel, by, v.code);
+  rec.stage = "cancelled"; rec.cancelledBy = by; rec.creditBlocked = true;
+  rec.cancelReasonCode = v.code; rec.cancelReason = v.label; rec.cancelNote = v.note;
+  rec.cancelledAt = new Date().toISOString(); rec.stageBeforeCancel = stageBeforeCancel;
+  rec.refundStatus = refund.refundStatus; rec.refundAmount = refund.refundAmount;
+  rec.refundReference = ""; rec.refundSentAt = "";
+}
+function customerCancelFields(rec) {
+  // Safe customer view (legacy orders get blanks): codes whitelisted and the
+  // label re-derived server-side. cancelNote is deliberately absent.
+  const code = typeof rec.cancelReasonCode === "string" ? rec.cancelReasonCode : "";
+  const known = Object.prototype.hasOwnProperty.call(CUSTOMER_CANCEL_REASONS, code) || Object.prototype.hasOwnProperty.call(ADMIN_CANCEL_REASONS, code);
+  const label = known ? (rec.cancelledBy === "admin" ? (ADMIN_CANCEL_REASONS[code] || CUSTOMER_CANCEL_REASONS[code]) : (CUSTOMER_CANCEL_REASONS[code] || ADMIN_CANCEL_REASONS[code])) : "";
+  return {
+    cancelReasonCode: known ? code : "", cancelReason: label || "",
+    cancelledAt: cleanStr(rec.cancelledAt, 40),
+    stageBeforeCancel: ["placed", "confirmed"].includes(rec.stageBeforeCancel) ? rec.stageBeforeCancel : "",
+    refundStatus: ["pending", "check", "not_due", "sent"].includes(rec.refundStatus) ? rec.refundStatus : "",
+    refundAmount: Math.max(0, Number(rec.refundAmount) || 0),
+    refundReference: cleanCancelText(rec.refundReference, 80),
+    refundSentAt: cleanStr(rec.refundSentAt, 40)
+  };
+}
+function cancelResponseFields(rec) {
+  return { stage: rec.stage, cancelledBy: (rec.cancelledBy === "customer" || rec.cancelledBy === "admin") ? rec.cancelledBy : "", ...customerCancelFields(rec) };
+}
+function refundMailLine(rec) {
+  const f = customerCancelFields(rec), amt = "Rs. " + f.refundAmount.toLocaleString("en-IN");
+  if (f.refundStatus === "pending") return "Refund: " + amt + " (full order amount) owner manually UPI se bhejenge. Ye automatic ya instant refund nahi hai; refund bhejne par status update hoga.";
+  if (f.refundStatus === "check") return "Refund: payment abhi verify nahi hua tha. Owner payment check karenge; agar payment mila hua hai to poora " + amt + " manually UPI se refund hoga. Ye automatic ya instant refund nahi hai.";
+  if (f.refundStatus === "sent") return "Refund: " + amt + " owner ne manually UPI se bhej diya hai." + (f.refundReference ? " Reference: " + f.refundReference : "");
+  if (f.refundStatus === "not_due") return "Refund: is order par koi refund due nahi hai.";
+  return "Refund ke baare mein sawaal ho to Nai Kala se sampark karein.";
+}
+function refundShortLabel(rec) {
+  const f = customerCancelFields(rec), amt = "Rs. " + f.refundAmount.toLocaleString("en-IN");
+  if (f.refundStatus === "pending") return "Refund pending (manual UPI): " + amt;
+  if (f.refundStatus === "check") return "Refund to be checked: " + amt;
+  if (f.refundStatus === "sent") return "Refund sent (manual UPI): " + amt;
+  if (f.refundStatus === "not_due") return "Refund: not due";
+  return "";
+}
+function invoiceBilledToLines(c) {
+  const address = cleanCancelText(c.address, 300), city = cleanCancelText(c.city, 80);
+  const state = cleanCancelText(c.state, 80), pin = cleanCancelText(c.pin, 10);
+  const seen = (v) => !!v && address.toLowerCase().includes(v.toLowerCase());
+  const parts = [city, state].filter((v) => v && !seen(v));
+  let locality = parts.join(", ");
+  if (pin && !seen(pin)) locality += (locality ? " " : "") + pin;
+  const hasAddressData = !!(address || city || state || pin);
+  if (hasAddressData && !address.toLowerCase().includes("india") && !locality.toLowerCase().includes("india")) locality += (locality ? ", " : "") + "India";
+  return [cleanCancelText(c.name, 80), address, locality, cleanCancelText(c.phone, 20), cleanCancelText(c.email, 200)].filter(Boolean);
+}
 /* ---------- bill wording (same truthful bill: customer / owner email / Admin PDF) ----------
    Pending (stage "placed") is NEVER "Paid"/"Payment Received": proof aaya hai to
    "Proof Received · Verification Pending", seal "PENDING". "Paid" sirf owner
@@ -1078,7 +1167,9 @@ function stageMail(rec, st) {
   const sub = (rec.subtotal != null ? Number(rec.subtotal) : Number(rec.total)) || 0;
   const money = ["Subtotal: " + rs(sub), Number(rec.discount) > 0 ? "Discount: -" + rs(rec.discount) : "", "Delivery: " + (Number(rec.delivery) > 0 ? rs(rec.delivery) : "FREE"), "Total: " + rs(rec.total)].filter(Boolean);
   if (st === "cancelled") {
-    return { subject: `Nai Kala — Order Cancellation Notice (Order ID: ${id})`, text: ["Dear " + name + ",", "", "This is to formally inform you that your order with Nai Kala has been cancelled.", "", "Order ID: " + id, "Items:", items, ""].concat(money, ["Status: Cancelled", "", "If any payment has already been processed for this order, the refund will be initiated to your original payment method within 5-7 business days.", "", "If you have any questions, please reply to this email or contact us at " + CONTACT_EMAIL + " (WhatsApp: +91 83687 00294).", "", BILL_CONTACT, "", "Warm regards,", "Nai Kala Support Team"]).join(NL) };
+    const f = customerCancelFields(rec);
+    const cancelLines = ["Status: Cancelled", f.cancelReason ? "Reason: " + f.cancelReason : "", "", refundMailLine(rec)].filter((x, i, a) => x !== "" || a[i - 1] !== "");
+    return { subject: `Nai Kala — Order Cancellation Notice (Order ID: ${id})`, text: ["Dear " + name + ",", "", "This is to formally inform you that your order with Nai Kala has been cancelled.", "", "Order ID: " + id, "Items:", items, ""].concat(money, cancelLines, ["", "If you have any questions, please reply to this email or contact us at " + CONTACT_EMAIL + " (WhatsApp: +91 83687 00294).", "", BILL_CONTACT, "", "Warm regards,", "Nai Kala Support Team"]).join(NL) };
   }
   const subj = { confirmed: "Payment Confirmed", dispatched: "Order Dispatched", delivered: "Order Delivered" }[st] || "Order Update";
   const line = { confirmed: "Aapka Nai Kala order " + id + " ka PAYMENT CONFIRM ho gaya hai! Hamare karigars aapke order ko pack kar rahe hain.", dispatched: "Khushkhabri! Aapka Nai Kala order " + id + " DISPATCH ho chuka hai aur delivery ke liye nikal gaya hai!", delivered: "Aapka Nai Kala order " + id + " DELIVER ho gaya hai. Nai Kala se shopping ke liye dhanyawad!" }[st] || ("Aapke order " + id + " ka status: " + st);
@@ -1118,8 +1209,10 @@ async function cancelOrderApi(req, body) {
   const id = cleanStr(body.id, 40);
   const rec = serverOrders.find((x) => x.id === id);
   if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
-  if (!CANCELLABLE.has(rec.stage)) return { status: 409, body: { ok: false, error: "Ye order ab cancel nahi ho sakta (" + rec.stage + ")" } };
-  rec.stage = "cancelled"; rec.cancelledBy = "admin"; rec.creditBlocked = true;
+  if (!CANCELLABLE.has(rec.stage)) return { status: 409, body: { ok: false, errorCode: rec.stage === "cancelled" ? "already_cancelled" : (["dispatched", "delivered"].includes(rec.stage) ? "already_dispatched" : "not_cancellable"), error: "Ye order ab cancel nahi ho sakta (" + rec.stage + ")", ...cancelResponseFields(rec) } };
+  const v = validateCancelReason(body, ADMIN_CANCEL_REASONS);
+  if (v.error) return { status: 400, body: { ok: false, error: v.error } };
+  applyCancellation(rec, "admin", v);
   try { revokeCredit(rec); } catch (e) { console.error("[order " + id + "] credit revoke failed:", e.message); }
   try { stockRestoreForOrder(rec); } catch (e) { console.error("[order " + id + "] stock restore failed:", e.message); } persistOrders();
   auditEvent("order-cancel", "Order " + cleanStr(rec.id, 40) + " — stage cancelled (Admin)", sessionActor(a.session, req));
@@ -1134,7 +1227,30 @@ async function cancelOrderApi(req, body) {
   let pdfAtt = [];
   try { const pb = await makeInvoicePDF(rec); if (pb && pb.length > 500) pdfAtt = [{ filename: safeInvoiceFilename(id), content: pb.toString("base64") }]; } catch (_) {}
   viaAdmin = await notifyAdminStage(rec, "cancelled", pdfAtt);
-  return { status: 200, body: { ok: true, id, stage: "cancelled", mail: { customer: viaCustomer, admin: viaAdmin } } };
+  return { status: 200, body: { ok: true, id, ...cancelResponseFields(rec), mail: { customer: viaCustomer, admin: viaAdmin } } };
+}
+async function refundSentApi(req, body) {
+  const a = adminSession(req, true);
+  if (!a) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
+  const id = cleanStr(body && body.id, 40);
+  const rec = serverOrders.find((x) => x.id === id);
+  if (!rec) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
+  if (body.reference !== undefined && typeof body.reference !== "string") return { status: 400, body: { ok: false, error: "Refund reference galat hai" } };
+  if (rec.stage !== "cancelled") return { status: 409, body: { ok: false, errorCode: "not_cancelled", error: "Refund sirf cancelled order par bhej sakte hain" } };
+  if (rec.refundStatus === "sent") return { status: 200, body: { ok: true, id, alreadySent: true, ...cancelResponseFields(rec) } }; // idempotent: reference/date never overwritten
+  if (rec.refundStatus !== "pending" && rec.refundStatus !== "check") return { status: 409, body: { ok: false, errorCode: "refund_not_due", error: "Is order par refund due nahi hai", ...cancelResponseFields(rec) } };
+  rec.refundStatus = "sent"; rec.refundSentAt = new Date().toISOString();
+  rec.refundReference = cleanCancelText(body.reference, 80);
+  persistOrders();
+  auditEvent("order-refund-sent", "Order " + cleanStr(rec.id, 40) + " — manual refund sent (Admin)", sessionActor(a.session, req)); // no amount/reference/customer data
+  let viaCustomer = null;
+  const c = rec.customer || {};
+  if (c.email && EMAIL_RE.test(c.email)) {
+    const NL = String.fromCharCode(10);
+    const text = ["Namaste " + (cleanStr(c.name, 80) || "customer") + ",", "", "Aapke cancelled Nai Kala order ka refund owner ne manually UPI se bhej diya hai.", "", "Order ID: " + cleanStr(rec.id, 40), refundMailLine(rec), "", "Apna UPI / bank account check kar lein. Sawaal ho to Nai Kala se sampark karein.", "", BILL_CONTACT, "— Nai Kala"].join(NL);
+    try { viaCustomer = await sendMail(c.email, "Nai Kala — Refund Sent (Order ID: " + cleanStr(rec.id, 40) + ")", text, false); } catch (e) { console.error("[order " + id + "] refund mail failed:", e.message); }
+  }
+  return { status: 200, body: { ok: true, id, ...cancelResponseFields(rec), mail: { customer: viaCustomer } } };
 }
 async function notifyAdminStage(rec, st, pdfAtt) {
   if (!adminConfigured()) return null;
@@ -1147,7 +1263,8 @@ async function notifyAdminStage(rec, st, pdfAtt) {
   const sub = (rec.subtotal != null ? Number(rec.subtotal) : Number(rec.total)) || 0;
   const money = ["Subtotal: " + rs(sub), Number(rec.discount) > 0 ? "Discount: -" + rs(rec.discount) : "", "Delivery: " + (Number(rec.delivery) > 0 ? rs(rec.delivery) : "FREE"), "Total: " + rs(rec.total)].filter(Boolean);
   const subj = { confirmed: "Payment Confirmed", dispatched: "Order Dispatched", delivered: "Order Delivered", cancelled: "Order Cancelled" }[st] || st;
-  const text = ["Order " + id + " — " + subj, "", "Customer: " + cleanStr(c.name, 80), "Phone: " + cleanStr(c.phone, 20), "Email: " + cleanStr(c.email, 120), "Address: " + cleanStr(c.address, 300) + ", " + cleanStr(c.city, 80) + " " + cleanStr(c.pin, 10), "Items:", items, ""].concat(money, ["Payment: " + billMethodLabel(rec), "Status: " + billStatusLabel({ ...rec, stage: st }), "", BILL_CONTACT, "", "Poora bill (screenshot ke saath) is mail ke saath attached PDF me hai."]).join(NL);
+  const cancelLines = st === "cancelled" ? ["Cancelled by: " + cleanStr(rec.cancelledBy, 20), rec.cancelReason ? "Reason: " + customerCancelFields(rec).cancelReason : "", refundMailLine(rec), rec.cancelNote ? "Note (Admin only): " + cleanCancelText(rec.cancelNote, 500) : ""].filter(Boolean) : [];
+  const text = ["Order " + id + " — " + subj, "", "Customer: " + cleanStr(c.name, 80), "Phone: " + cleanStr(c.phone, 20), "Email: " + cleanStr(c.email, 120), "Address: " + cleanStr(c.address, 300) + ", " + cleanStr(c.city, 80) + " " + cleanStr(c.pin, 10), "Items:", items, ""].concat(money, cancelLines, ["Payment: " + billMethodLabel(rec), "Status: " + billStatusLabel({ ...rec, stage: st }), "", BILL_CONTACT, "", "Poora bill (screenshot ke saath) is mail ke saath attached PDF me hai."]).join(NL);
   try { const via = await sendMail(ADMIN_EMAIL, `Nai Kala — Order ${id}: ${subj} (Admin Copy)`, text, true, "", pdfAtt || []); console.log(`[order ${id}] admin stage ${st} mail via ${via}`); return via; } catch (e) { console.error(`[order ${id}] admin stage mail failed:`, e.message); return null; }
 }
 async function deleteOrderApi(req, body) {
@@ -1332,12 +1449,17 @@ function makeInvoicePDF(o) {
 
       // ---------- page 1 ----------
       frame(true);
-      const billLines = [c.name || "", c.address || "", c.phone || "", c.email || ""].filter(Boolean);
-      infoBox(LX, 150, 246, 104, "BILLED TO", billLines);
+      const billLines = invoiceBilledToLines(c);
+      infoBox(LX, 150, 246, 112, "BILLED TO", billLines);
       const payLines = [billMethodLabel(o), "Status: " + billStatusLabel(o)];
-      if (isCod) payLines.push("Pay on delivery");
+      if ((o.stage || o.status || "") === "cancelled") {
+        const cf = customerCancelFields(o); // safe fields only; Admin-only note never on an invoice
+        if (cf.cancelReason) payLines.push("Reason: " + cf.cancelReason);
+        const rl = refundShortLabel(o); if (rl) payLines.push(rl);
+      }
+      if (isCod && !isX) payLines.push("Pay on delivery");
       else if (o.utr) payLines.push("UTR: " + o.utr);
-      infoBox(305, 150, 246, 104, "PAYMENT", payLines);
+      infoBox(305, 150, 246, 112, "PAYMENT", payLines);
 
       let y = tableHead(270);
       items.forEach((it, i) => {
@@ -1385,8 +1507,7 @@ function makeInvoicePDF(o) {
     } catch (e) { try { doc.end(); } catch (_) {} return resolve(null); }
   });
 }
-/* ===== v10.8 security: order validation + customer cancel (2h window, server-side) ===== */
-const CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000; // customer cancel sirf 2 ghante ke andar
+/* ===== v10.8 security: order validation + customer cancel (before dispatch, server-side) ===== */
 const ORDER_RATE = new Map(); // ip -> [timestamps] — order placement + customer cancel spam guard
 function orderRateLimited(ip) {
   const now = Date.now(); const arr = (ORDER_RATE.get(ip) || []).filter((t) => now - t < 5 * 60 * 1000);
@@ -1485,19 +1606,19 @@ async function cancelCustomerOrderApi(req, body) {
     const a = customerAuth(req); // a login ID alone can never cancel a linked order
     if (!a || a.customer.id !== rec.customerId) return { status: 403, body: { ok: false, error: "Ye order aapka nahi hai" } };
   } else if (!rec.customer || !rec.customer.loginId || rec.customer.loginId !== loginId) return { status: 403, body: { ok: false, error: "Ye order aapka nahi hai" } };
-  if (rec.stage === "cancelled") return { status: 400, body: { ok: false, error: "Order pehle se cancelled hai" } };
-  if (rec.stage !== "placed") return { status: 400, body: { ok: false, error: "Order confirm ho chuka hai — cancel nahi ho sakta" } };
-  const placedAt = new Date(rec.receivedAt || rec.date || 0).getTime();
-  if (!placedAt || Date.now() - placedAt > CANCEL_WINDOW_MS) return { status: 400, body: { ok: false, error: "2 ghante ke baad cancel nahi ho sakta" } };
-  rec.stage = "cancelled";
-  rec.cancelledBy = "customer";
-  rec.creditBlocked = true;
+  if (rec.stage === "cancelled") return { status: 409, body: { ok: false, errorCode: "already_cancelled", error: "Order pehle se cancelled hai", ...cancelResponseFields(rec) } };
+  if (["dispatched", "delivered"].includes(rec.stage)) return { status: 409, body: { ok: false, errorCode: "already_dispatched", error: rec.stage === "delivered" ? "Order deliver ho chuka hai — ab cancel nahi ho sakta" : "Order dispatch ho chuka hai — ab cancel nahi ho sakta" } };
+  if (!CANCELLABLE.has(rec.stage)) return { status: 409, body: { ok: false, errorCode: "not_cancellable", error: "Ye order ab cancel nahi ho sakta" } };
+  const v = validateCancelReason(body, CUSTOMER_CANCEL_REASONS);
+  if (v.error) return { status: 400, body: { ok: false, error: v.error } };
+  applyCancellation(rec, "customer", v);
+  try { revokeCredit(rec); } catch (e) { console.error("[order " + rec.id + "] credit revoke failed:", e.message); }
   try { stockRestoreForOrder(rec); } catch (e) { console.error("[order " + rec.id + "] stock restore failed:", e.message); }
   persistOrders();
   auditEvent("order-cancel", "Order " + cleanStr(rec.id, 40) + " — stage cancelled (customer)", { client: "customer", device: deviceFromUA(req.headers["user-agent"]), ip: clientIp(req) });
-  try { const c = rec.customer || {}; if (c.email && EMAIL_RE.test(c.email)) { const NL = String.fromCharCode(10); await sendMail(c.email, `Nai Kala — Order Cancellation Notice (Order ID: ${rec.id})`, ["Namaste " + (cleanStr(c.name, 80) || "customer") + ",", "", "Aapke kehne par aapka Nai Kala order cancel kar diya gaya hai.", "", "Order ID: " + rec.id, "Status: Cancelled", "", "Agar payment kar diya tha to refund owner verify karke original payment method par 5-7 business days mein karega.", "", BILL_CONTACT, "— Nai Kala"].join(NL), false); } } catch (e) { console.error("[order " + rec.id + "] customer cancel mail failed:", e.message); }
+  try { const c = rec.customer || {}; if (c.email && EMAIL_RE.test(c.email)) { const NL = String.fromCharCode(10); await sendMail(c.email, `Nai Kala — Order Cancellation Notice (Order ID: ${rec.id})`, ["Namaste " + (cleanStr(c.name, 80) || "customer") + ",", "", "Aapke kehne par aapka Nai Kala order cancel kar diya gaya hai.", "", "Order ID: " + rec.id, "Status: Cancelled", "Reason: " + rec.cancelReason, "", refundMailLine(rec), "", BILL_CONTACT, "— Nai Kala"].join(NL), false); } } catch (e) { console.error("[order " + rec.id + "] customer cancel mail failed:", e.message); }
   try { let pa = []; try { const pb = await makeInvoicePDF(rec); if (pb && pb.length > 500) pa = [{ filename: safeInvoiceFilename(rec.id), content: pb.toString("base64") }]; } catch (_) {} await notifyAdminStage(rec, "cancelled", pa); } catch (_) {}
-  return { status: 200, body: { ok: true, id: rec.id, stage: "cancelled" } };
+  return { status: 200, body: { ok: true, id: rec.id, ...cancelResponseFields(rec) } };
 }
 /* ---------- stock: Admin-set quantities, auto-decrement on order, restore on cancel ---------- */
 function stockKeyFromCartKey(k) {
@@ -1567,9 +1688,10 @@ async function handleOrder(body, req) {
   const bad = validateOrder(o);
   if (bad) return { status: bad.status || 400, body: { ok: false, error: bad.error, duplicateUtr: !!bad.duplicateUtr } };
   // Stage is server-owned: a new order is always "placed", whatever the
-  // client sent. Only Admin confirm/cancel (or the customer-cancel window)
+  // client sent. Only Admin confirm/cancel (or customer cancel before dispatch)
   // may move it, so no client can submit itself as confirmed/Paid.
   o.stage = "placed"; delete o.verified; delete o.status; delete o.cancelledBy;
+  for (const k of ["cancelReasonCode", "cancelReason", "cancelNote", "cancelledAt", "stageBeforeCancel", "refundStatus", "refundAmount", "refundReference", "refundSentAt"]) delete o[k];
   const stockBad = stockCheckForOrder(o);
   if (stockBad) return { status: 400, body: { ok: false, error: stockBad } };
   // An expired/invalid customer token never loses an already-paid order:
@@ -2501,7 +2623,7 @@ function customerOrdersApi(req) {
   // Own server-linked orders only (any device). No payment screenshot is
   // ever sent back; the snapshot is the one stored at order time.
   const orders = serverOrders.filter((r) => r && r.customerId === a.customer.id).slice().reverse().map((r) => ({
-    id: r.id, date: r.date, receivedAt: r.receivedAt, stage: r.stage, cancelledBy: r.cancelledBy || "",
+    id: r.id, date: r.date, receivedAt: r.receivedAt, stage: r.stage, cancelledBy: r.cancelledBy || "", ...customerCancelFields(r),
     tier: r.tier, method: r.method, mid: r.mid, subtotal: r.subtotal, discount: r.discount,
     delivery: r.delivery, total: r.total, utr: r.utr || "", items: Array.isArray(r.items) ? r.items : [],
     // Safe sale snapshot only (own order): sale ids + amounts, total sale
@@ -3225,7 +3347,7 @@ http.createServer(async (req, res) => {
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
       if (!sameOrigin(req) && !co) return sendJson(res, { status: 403, body: { ok: false } }); // Origin "null" and unknown origins are rejected
       if (url.pathname === "/api/payments/razorpay/webhook") return sendJson(res, await razorpayWebhookApi(req)); // raw body: HMAC is over exact bytes
-      const BODY_LIMITS = { "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 2000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000 };
+      const BODY_LIMITS = { "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 8000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/refund-sent": 2000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000 };
       if (!(url.pathname in BODY_LIMITS)) return sendJson(res, { status: 404, body: { ok: false } });
       if (!/^application\/json\s*(;.*)?$/i.test(String(req.headers["content-type"] || "")))
         return sendJson(res, { status: 415, body: { ok: false, error: "Galat request" } });
@@ -3247,6 +3369,7 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/order/cancel-customer") return sendJson(res, await cancelCustomerOrderApi(req, body));
       if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, body));
       if (url.pathname === "/api/order/cancel") return sendJson(res, await cancelOrderApi(req, body));
+      if (url.pathname === "/api/order/refund-sent") return sendJson(res, await refundSentApi(req, body));
       if (url.pathname === "/api/order/delete") return sendJson(res, await deleteOrderApi(req, body));
       if (url.pathname === "/api/credits/gift-given") return sendJson(res, await giftGivenApi(req, body));
       if (url.pathname === "/api/admin/settings") return sendJson(res, saveSettingsApi(req, body));
