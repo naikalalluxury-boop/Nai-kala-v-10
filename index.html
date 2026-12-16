@@ -2298,7 +2298,7 @@ function nkHelpView(){
     ["How do I track my order?",
      '<p>Open <a href="#/me">Me &rarr; Orders</a>, or tap Order in the bottom bar. You will see the current status of each order — verification pending, payment verified, dispatched, delivered or cancelled — along with its invoice.</p>'],
     ["Can I cancel an order?",
-     "<p>You can cancel within 2 hours of placing an order, while it is still in the placed stage. Once the order is confirmed or dispatched, it can no longer be cancelled. Use the Cancel button on your order, or message us on WhatsApp.</p>"],
+     "<p>You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply.</p>"],
     ["What if my product is broken, or I receive a wrong item?",
      '<p>Please record a video while opening/unboxing your parcel. The opening video is required for a broken product: if the product is fully broken as shown while opening, it will be changed/replaced. Minor or slight damage will not be changed. For a wrong item, tell us within 48 hours of delivery with your Order ID and photos; we will arrange a replacement or a full refund, as you prefer. Because our products are handmade and fragile, returns only for a change of mind cannot be accepted. Approved refunds go back to the same UPI ID or bank account you paid from, within 5–7 business days. Full details are in our <a href="#/refund">Refund &amp; Return Policy</a>.</p>'],
     ["How do Nai Kala credits work?",
@@ -2645,7 +2645,7 @@ function nkPayWindowHTML(){
       body+='<div class="nk-pay-card"><div class="nk-pay-mrow"><b>'+e(m.name)+'</b><em>Selected</em></div>'+(m.info?'<p class="nk-pay-muted">'+e(m.info)+'</p>':"")+'<p class="nk-pay-muted">Exact amount: <b>'+R(tot)+'</b></p></div>';
     }
     if(m.id!=="cod")body+='<p class="nk-pay-note">After payment, return to this page and submit the payment screenshot and 12-digit UTR. Your order will be confirmed after payment verification. Verification is manual and remains pending until the amount and UTR are checked in the receiving account.'+(codOff?" Cash on Delivery is currently unavailable.":"")+'</p>';
-    if(!(m.id==="upi"&&nkUpiId()))body+='<button type="button" class="nk-pay-main" onclick="bs=4;nkPayMsg=\'\';billing()">'+(m.id==="cod"?"Continue":"I have paid — continue")+'</button>';
+    if(m.id==="upi")body+='<button type="button" class="nk-pay-main" id="nkPayContinue" onclick="nkPayPick(\'upi\')">Continue</button>';else body+='<button type="button" class="nk-pay-main" id="nkPayContinue" onclick="bs=4;nkPayMsg=\'\';billing()">'+(m.id==="cod"?"Continue":"I have paid — continue")+'</button>';
     body+='<button type="button" class="nk-pay-ghost" onclick="nkPayCancelAsk()">Cancel payment</button>';
   }else{
     var online=m.id!=="cod";
@@ -2660,7 +2660,7 @@ function nkPayWindowHTML(){
     }else{
       body+='<h2>Payment Proof</h2>'
         +'<p class="nk-pay-muted">'+(online?"The payment screenshot and the "+((m.id==="upi"||m.id==="bank")?"exactly 12-digit UTR":"UTR / reference number")+" are both required. The order cannot be submitted without them. Please do not pay again.":"Please provide the payment reference and screenshot so the order can be verified. Please do not pay again.")+'</p>'
-        +'<div class="nk-pay-card nk-pay-amtline"><span>Amount Paid</span><b>'+R(tot)+'</b><small>'+e(m.name)+'</small></div>'
+        +'<div class="nk-pay-card nk-pay-amtline"><span>Amount to verify</span><b>'+R(tot)+'</b><small>'+e(m.name)+'</small></div>'
         +'<div class="nk-pay-pills"><span class="nk-pay-pill'+(shot?" ok":"")+'">'+(shot?"Screenshot Added":"Screenshot Required")+'</span>'
         +(m.id==="upi"||m.id==="bank"?'<span class="nk-pay-pill'+(utrOk?" ok":"")+'" id="nkUtrPill">'+(utrOk?"UTR: 12 digits":"UTR: exactly 12 digits")+'</span>':"")+'</div>'
         +(shot?'<div class="nk-pay-field">Payment Screenshot'+(online?' <em>*</em>':" (optional)")+'<small>Screenshot added. Remove it below to choose a different image.</small></div>':'<label class="nk-pay-field">Payment Screenshot'+(online?' <em>*</em>':" (optional)")+'<input type="file" accept="image/*" onchange="pickShot(this)"></label>')
@@ -2744,7 +2744,7 @@ if(online&&!rzNoLink)h+=`<label>${m.id=="razorpay"?"Razorpay Payment ID":m.id.st
 if(!rzNoLink)h+='<button class="abtn" onclick="proceedPay()">Proceed ✓</button> '}
 h+='<button class="abtn s" onclick="bs=1;billing()">Back</button>'}
 $("app").innerHTML=h+"</section>"}
-function billText(o){return "NAI KALA — Order "+o.id+"\nCustomer: "+o.customer.name+" · "+o.customer.phone+" · "+o.customer.email+"\nAddress: "+o.customer.address+", "+o.customer.city+" "+o.customer.pin+"\n"+o.items.map(x=>x.name+" x"+x.qty+" = "+R(x.price*x.qty)).join("\n")+(o.saleDiscount?"\nSale discount: -"+R(o.saleDiscount):"")+(o.discount?"\nCoupon discount: -"+R(o.discount):"")+"\nDelivery: "+((o.delivery||0)>0?R(o.delivery):"FREE")+"\nTotal: "+R(o.total)+"\nPayment: "+o.method+(o.utr?"\nUTR: "+o.utr:"")}
+function billText(o){return "NAI KALA — Order "+o.id+"\nCustomer: "+o.customer.name+" · "+o.customer.phone+" · "+o.customer.email+"\nAddress: "+nkCustomerAddressText(o.customer)+"\n"+o.items.map(x=>x.name+" x"+x.qty+" = "+R(x.price*x.qty)).join("\n")+(o.saleDiscount?"\nSale discount: -"+R(o.saleDiscount):"")+(o.discount?"\nCoupon discount: -"+R(o.discount):"")+"\nDelivery: "+((o.delivery||0)>0?R(o.delivery):"FREE")+"\nTotal: "+R(o.total)+"\nPayment: "+o.method+(o.utr?"\nUTR: "+o.utr:"")}
 function proceedPay(){const m=A.pay.find(x=>x.id==pm);if(!m)return toast2("Payment option chuniye");const ue=$("b_utr"),u=ue?ue.value.trim():"";if(m.id=="razorpay"&&!m.link)return toast2("Razorpay details admin ne abhi set nahi kiye");const need=m.id=="upi"||m.id=="bank"||m.id=="razorpay";if(need&&!/^[A-Za-z0-9_]{6,30}$/.test(u))return toast2("Sahi UTR / Payment ID likhiye");
 const d=new Date(),id=nkOrderId(d);
 const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:c.name,price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k)})),total:totT(),customer:Object.assign({},cust),utr:u,shot,stage:"placed",method:m.name,mid:m.id,tier:at};
@@ -2772,7 +2772,7 @@ table{width:100%;border-collapse:collapse;margin:10px 0;font-size:14px}th{backgr
 @media print{.pr{display:none}body{background:#fff;padding:0}.pg{box-shadow:none}}
 </style></head><body><div class="pg"><div class="wm"><img src="${LOGO}" alt="Nai Kala"><b>NAI KALA</b></div>
 <div class="hd"><img src="${LOGO}" alt="Nai Kala"><div><h1>NAI KALA</h1><small>नई कला · NAI FOUNDATION</small></div><div class="t"><b>${x?(stg=="rejected"?"REJECTED":"CANCELLED"):"INVOICE"}</b><span class="meta"><span class="oid">${e(o.id)}</span><span class="odt">${ds}</span></span></div></div>
-<div class="bd"><div class="row"><div><h4>Billed to</h4><b>${e(o.customer.name)}</b><br>${e(o.customer.address)}<br>${e(o.customer.city)} ${e(o.customer.pin)}<br>${e(o.customer.phone)} · ${e(o.customer.email)}</div><div><h4>Payment</h4>${e(nkMethod)}<br>${o.utr?"UTR / Txn ID: <b>"+e(o.utr)+"</b><br>":""}Status: <b style="color:${x?"#a32":(verified&&!cod)?"#1a7f4b":"#b36b00"}">${nkStatus}</b><br>${ts}</div></div>
+<div class="bd"><div class="row"><div><h4>Billed to</h4><b>${e(o.customer.name)}</b><br>${nkBillAddressHTML(o.customer)}<br>${e(o.customer.phone)} · ${e(o.customer.email)}</div><div><h4>Payment</h4>${e(nkMethod)}<br>${o.utr?"UTR / Txn ID: <b>"+e(o.utr)+"</b><br>":""}Status: <b style="color:${x?"#a32":(verified&&!cod)?"#1a7f4b":"#b36b00"}">${nkStatus}</b><br>${ts}</div></div>
 <table><tr><th>#</th><th style="text-align:left">Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>${o.items.map((i,n)=>`<tr><td>${n+1}</td><td>${e(i.name)}</td><td style="text-align:right">${i.qty}</td><td style="text-align:right">${R(i.price)}</td><td>${R(i.price*i.qty)}</td></tr>`).join("")}</table>
 <div class="tot">${(+o.saleDiscount)?`<div><span>Items before sale</span><span>${R(sub+(+o.saleDiscount))}</span></div><div><span>Sale discount</span><span>−${R(+o.saleDiscount)}</span></div>`:""}<div><span>Subtotal</span><span>${R(sub)}</span></div>${(+o.discount)?`<div><span>Coupon discount${o.couponCode?" ("+e(o.couponCode)+")":""}</span><span>−${R(+o.discount)}</span></div>`:""}<div><span>Delivery</span><span>${(o.delivery||0)>0?R(o.delivery):"FREE"}</span></div><div class="g"><span>Total</span><span>${R(o.total)}</span></div></div>
 ${(o.shot||o.screenshot)?`<div class="proof"><h4>Payment Proof — Screenshot</h4><img src="${e(nkSafeImg(o.shot||o.screenshot))}" alt="Payment screenshot"><br><small>UTR / Txn ID: ${e(o.utr||"")}</small></div>`:""}<div class="ft">${seal}<div class="sig"><div class="s">Nai Kala</div><small>Authorised Signatory · ${ds}</small></div></div></div>
@@ -2783,37 +2783,257 @@ try{trkLast=JSON.parse(localStorage.getItem("nkTrkSeen")||"{}")}catch(_){}
 function saveTrkSeen(){try{localStorage.setItem("nkTrkSeen",JSON.stringify(trkLast))}catch(_){}}
 const TRUCK_SVG=`<svg viewBox="0 0 64 42"><g class="wind" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round"><line x1="-6" y1="14" x2="3" y2="14"/><line x1="-9" y1="20" x2="2" y2="20"/><line x1="-5" y1="26" x2="3" y2="26"/></g><rect x="6" y="7" width="33" height="23" rx="3" fill="#7a1f1f" stroke="#d4af37" stroke-width="1.5"/><text x="22.5" y="21" text-anchor="middle" fill="#f4e2a6" font-size="6.5" font-weight="700" font-family="sans-serif">NAI KALA</text><path d="M39 13h12l7 8v9H39z" fill="#1a7f4b" stroke="#7a1f1f" stroke-width="1.4"/><polygon points="42,15 50,15 55,21 42,21" fill="#dff6ec"/><rect x="4" y="29" width="56" height="3.5" rx="1.5" fill="#d4af37"/><circle class="whl" cx="17" cy="34" r="5.5" fill="#1c1b18" stroke="#d4af37" stroke-width="1.5"/><circle cx="17" cy="34" r="2" fill="#f4e2a6"/><circle class="whl" cx="49" cy="34" r="5.5" fill="#1c1b18" stroke="#d4af37" stroke-width="1.5"/><circle cx="49" cy="34" r="2" fill="#f4e2a6"/></svg>`;
 function nkBillHidden(o){return !!o&&(o.stage||"")==="cancelled"&&o.cancelledBy!=="admin"}
-function nkCancelledCardHTML(o){return `<div class="me-o"><b>${e(o.id)}</b><span class="st x">Cancelled</span><br><small>${new Date(o.date).toLocaleString("en-IN")}</small><br><small>Ye order aapne cancel kiya tha. Agar payment kar diya tha to refund owner verify karke karega.</small>${nkOrderHelpHTML(o)}</div>`}
+/* ===== Cancellation + refund status (2026-12-16, local package) =====
+   Shared contract with the backend: cancelledBy, cancelReasonCode,
+   cancelReason, cancelledAt, stageBeforeCancel, refundStatus
+   (pending|check|not_due|sent), refundAmount, refundReference,
+   refundSentAt. cancelNote is admin-only: it is never read or shown here.
+   Customers may cancel their own order at any time before dispatch
+   (placed or confirmed, any age). After dispatch there is no cancel
+   button. Refunds are sent manually by Nai Kala, never automatic. */
+function nkCT(en,hi){return window.nkLang==="hi"?hi:en}
+var NK_CANCEL_REASONS=[
+ ["mistake","Ordered by mistake","गलती से ऑर्डर किया"],
+ ["wrong_item_address","Wrong item or address","गलत सामान या पता"],
+ ["no_longer_needed","No longer needed","अब आवश्यकता नहीं है"],
+ ["delivery_time","Delivery time does not suit me","डिलीवरी का समय अनुकूल नहीं है"],
+ ["price_payment","Price or payment issue","मूल्य या भुगतान संबंधी समस्या"],
+ ["other","Other","अन्य"]
+];
+function nkCancelStyle(){
+  if(document.getElementById("nkCancelCss"))return;
+  var st=document.createElement("style");st.id="nkCancelCss";
+  st.textContent=[
+   ".nk-cx-note{display:block;margin-top:7px;font-size:12.5px;line-height:1.55;color:#6b5d4c}",
+   ".nk-cx-info{margin-top:10px;background:#fff8ec;border:1px solid #d9bd78;border-left:4px solid #7a1f1f;border-radius:10px;padding:11px 13px;font-size:13.5px;line-height:1.6;color:#3d2c1c;text-align:left;overflow-wrap:anywhere}",
+   ".nk-cx-info b{color:#5a0a0a}.nk-cx-info .nk-cx-refund{margin-top:6px;padding-top:6px;border-top:1px solid rgba(181,139,60,.4)}",
+   ".nk-cx-after{margin-top:10px;background:#fff8ec;border:1px solid #d9bd78;border-radius:10px;padding:11px 13px;font-size:13.5px;line-height:1.6;color:#3d2c1c;text-align:left}",
+   ".nk-cx-after a{color:#7a1f1f;font-weight:700}",
+   ".nk-cx-ov{position:fixed;inset:0;z-index:99990;background:rgba(43,10,10,.58);display:flex;align-items:flex-end;justify-content:center;padding:0}",
+   ".nk-cx-sheet{box-sizing:border-box;width:100%;max-width:520px;max-height:94vh;max-height:94dvh;overflow:auto;background:#fff6e8;border:1px solid #b58b3c;border-bottom:0;border-radius:18px 18px 0 0;box-shadow:0 -12px 44px rgba(0,0,0,.35)}",
+   "@media(min-width:640px){.nk-cx-ov{align-items:center;padding:18px}.nk-cx-sheet{border-bottom:1px solid #b58b3c;border-radius:16px}}",
+   ".nk-cx-head{background:linear-gradient(135deg,#7a1f1f,#5a0a0a);color:#f4e2a6;padding:13px 18px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between}",
+   ".nk-cx-head h3{margin:0;font-size:19px;letter-spacing:.02em}.nk-cx-head small{display:block;margin-top:3px;color:#e8cd85;font-size:12.5px;overflow-wrap:anywhere}",
+   ".nk-cx-x{flex:0 0 auto;width:36px;height:36px;border:1px solid rgba(244,226,166,.65);border-radius:50%;background:transparent;color:#f4e2a6;font-size:20px;line-height:1;cursor:pointer}",
+   ".nk-cx-body{padding:13px 18px 16px;color:#2b2118}",
+   ".nk-cx-body fieldset{border:0;margin:0;padding:0;min-width:0}.nk-cx-body legend{font-weight:700;color:#5a0a0a;margin-bottom:7px;padding:0}",
+   ".nk-cx-opt{display:flex;gap:10px;align-items:flex-start;background:#fffdf7;border:1px solid #d9bd78;border-radius:11px;padding:9px 12px;margin:6px 0;font-size:14.5px;line-height:1.45;cursor:pointer}",
+   ".nk-cx-opt input{margin-top:2px;accent-color:#7a1f1f;width:18px;height:18px;flex:0 0 auto}",
+   ".nk-cx-opt:has(input:checked){border-color:#7a1f1f;box-shadow:inset 0 0 0 1px #7a1f1f;background:#fff3df}",
+   ".nk-cx-lbl{display:block;font-weight:700;color:#5a0a0a;margin:11px 0 5px;font-size:14px}",
+   ".nk-cx-ta{box-sizing:border-box;width:100%;min-height:56px;border:1px solid #c9a85c;border-radius:11px;padding:10px 12px;font:inherit;font-size:14.5px;background:#fffdf7;color:#2b2118;resize:vertical}",
+   ".nk-cx-refundbox{margin-top:11px;background:#fffdf7;border:1px solid #b58b3c;border-left:4px solid #b58b3c;border-radius:11px;padding:10px 13px;font-size:13.5px;line-height:1.65}",
+   ".nk-cx-refundbox b{color:#5a0a0a}",
+   ".nk-cx-err{display:none;margin-top:12px;background:#fdecec;border:1px solid #d99;border-radius:10px;padding:10px 12px;color:#7a1414;font-size:13.5px;line-height:1.55}",
+   ".nk-cx-acts{display:grid;gap:8px;margin-top:13px}",
+   ".nk-cx-go,.nk-cx-keep{box-sizing:border-box;width:100%;min-height:48px;border-radius:12px;font:inherit;font-size:15.5px;font-weight:700;cursor:pointer;padding:11px 14px}",
+   ".nk-cx-go{border:1px solid #5a0a0a;background:#7a1f1f;color:#fff6e8}",
+   ".nk-cx-keep{border:1px solid #b58b3c;background:#fffdf7;color:#5a0a0a}",
+   ".nk-cx-go:disabled,.nk-cx-keep:disabled{opacity:.58;cursor:wait}",
+   ".nk-cx-go:focus-visible,.nk-cx-keep:focus-visible,.nk-cx-x:focus-visible,.nk-cx-ta:focus-visible{outline:3px solid #f5b301;outline-offset:2px}"
+  ].join(String.fromCharCode(10));
+  document.head.appendChild(st);
+}
+function nkCancelReasonLabel(code){
+  var r=NK_CANCEL_REASONS.find(function(x){return x[0]===code});
+  return r?nkCT(r[1],r[2]):"";
+}
+function nkCancelDate(v){
+  if(!v)return "";
+  var d=new Date(v);if(isNaN(d.getTime()))return "";
+  return d.toLocaleString(window.nkLang==="hi"?"hi-IN":"en-IN",{day:"2-digit",month:"long",year:"numeric",hour:"numeric",minute:"2-digit"});
+}
+function nkRefundStatusHTML(o){
+  var st=String(o.refundStatus||""),amt=(o.refundAmount!=null&&o.refundAmount!==""&&isFinite(+o.refundAmount))?+o.refundAmount:null;
+  var money=amt!=null&&amt>0?R(amt):"";
+  var h="";
+  if(st==="pending"){
+    h="<b>"+nkCT("Refund pending","रिफंड लंबित है")+"</b> — "+(money?nkCT("a full refund of ","")+money+nkCT(" will be sent manually by Nai Kala. It is not automatic or instant; the status here will be updated when it is sent."," की पूरी राशि नई कला द्वारा मैनुअल रूप से भेजी जाएगी। यह स्वचालित या तुरंत नहीं है; भेजे जाने पर यहाँ स्थिति अद्यतन कर दी जाएगी।"):nkCT("the full amount will be sent manually by Nai Kala. It is not automatic or instant.","पूरी राशि नई कला द्वारा मैनुअल रूप से भेजी जाएगी। यह स्वचालित या तुरंत नहीं है।"));
+  }else if(st==="check"){
+    h="<b>"+nkCT("Payment check pending","भुगतान जाँच लंबित है")+"</b> — "+nkCT("verification was still pending when this order was cancelled. If the payment is found to have been received, ","इस ऑर्डर के रद्द होने पर सत्यापन लंबित था। यदि भुगतान प्राप्त हुआ पाया जाता है, तो ")+(money?money+nkCT(" will be refunded in full, manually by Nai Kala."," की पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी।"):nkCT("the full amount will be refunded manually by Nai Kala.","पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी।"));
+  }else if(st==="not_due"){
+    h="<b>"+nkCT("No refund is due","कोई रिफंड देय नहीं है")+"</b> — "+(o.mid==="cod"?nkCT("no payment was taken for this Cash on Delivery order.","इस कैश ऑन डिलीवरी ऑर्डर के लिए कोई भुगतान नहीं लिया गया था।"):nkCT("no refund is due for this order.","इस ऑर्डर के लिए कोई रिफंड देय नहीं है।"));
+  }else if(st==="sent"){
+    h="<b>"+nkCT("Refund sent","रिफंड भेज दिया गया है")+"</b>"+(money?" — "+money:"")+(o.refundReference?"<br>"+nkCT("Refund reference","रिफंड संदर्भ")+": <b>"+e(o.refundReference)+"</b>":"")+(nkCancelDate(o.refundSentAt)?"<br>"+nkCT("Sent on","भेजने की तिथि")+": "+e(nkCancelDate(o.refundSentAt)):"")+"<br>"+nkCT("The time it takes to appear depends on your bank or UPI app.","खाते में दिखने में लगने वाला समय आपके बैंक या UPI ऐप पर निर्भर करता है।");
+  }else if(o.mid==="cod"){
+    h="<b>"+nkCT("No refund is due","कोई रिफंड देय नहीं है")+"</b> — "+nkCT("no payment was taken for this Cash on Delivery order.","इस कैश ऑन डिलीवरी ऑर्डर के लिए कोई भुगतान नहीं लिया गया था।");
+  }else{
+    h=nkCT("If payment was received for this order, Nai Kala will check it and update the refund status here. Refunds are sent manually, not automatically.","यदि इस ऑर्डर का भुगतान प्राप्त हुआ था, तो नई कला उसकी जाँच करके यहाँ रिफंड स्थिति अद्यतन करेगी। रिफंड मैनुअल रूप से भेजे जाते हैं, स्वचालित रूप से नहीं।");
+  }
+  return '<div class="nk-cx-refund">'+h+"</div>";
+}
+function nkCancelInfoHTML(o){
+  if(!o||(o.stage||"")!=="cancelled")return "";
+  nkCancelStyle();
+  var known=nkCancelReasonLabel(o.cancelReasonCode);
+  var reason=(window.nkLang==="hi"&&known)?known:String(o.cancelReason||known||"").trim();
+  var who=o.cancelledBy==="admin"?nkCT("Cancelled by Nai Kala","नई कला द्वारा रद्द किया गया"):o.cancelledBy==="customer"?nkCT("Cancelled by you","आपके द्वारा रद्द किया गया"):nkCT("Order cancelled","ऑर्डर रद्द है");
+  return '<div class="nk-cx-info" data-nk-noi18n><b>'+e(who)+"</b>"
+    +(reason?"<br>"+nkCT("Reason","कारण")+": "+e(reason):"")
+    +(nkCancelDate(o.cancelledAt)?"<br>"+nkCT("Cancelled on","रद्द करने की तिथि")+": "+e(nkCancelDate(o.cancelledAt)):"")
+    +nkRefundStatusHTML(o)+"</div>";
+}
+function nkCancelledCardHTML(o){
+  /* Customer-cancelled (or unknown): no bill, items, total, invoice
+     download or Buy Again. Only the cancellation and refund record. */
+  return '<div class="me-o"><b>'+e(o.id)+'</b><span class="st x">'+nkCT("Cancelled","रद्द")+"</span><br><small>"+e(new Date(o.date).toLocaleString("en-IN"))+"</small>"+nkCancelInfoHTML(o)+nkOrderHelpHTML(o)+"</div>";
+}
 function nkCanCancel(o){
-  if(!o) return false;
-  if((o.stage||"placed")!=="placed") return false;
-  const t=new Date(o.date||0).getTime();
-  if(!t) return false;
-  return (Date.now()-t) < 2*60*60*1000;
+  if(!o)return false;
+  var st=o.stage||"placed";
+  return st==="placed"||st==="confirmed";
 }
 function nkCancelBtnHTML(o){
-  if(!nkCanCancel(o)) return "";
-  return `<button class="abtn s" style="margin-top:8px;background:#a32;color:#fff" data-oid="${e(o.id)}" onclick="nkCancelOrder(this.dataset.oid)">✕ Cancel Order</button><small class="nk-cancel-note">Orders can be cancelled only within 2 hours of placing them, while still in the placed stage.</small>`;
+  if(!o)return "";
+  var st=o.stage||"placed";
+  if(st==="cancelled")return nkCancelInfoHTML(o);
+  if(st==="dispatched"||st==="delivered"){
+    nkCancelStyle();
+    var wa=nkWaLink()+"?text="+encodeURIComponent("Hello Nai Kala, I need help with my order "+o.id+".");
+    return '<div class="nk-cx-after" data-nk-noi18n><b>'+nkCT(st==="delivered"?"This order has been delivered.":"This order has been dispatched.",st==="delivered"?"यह ऑर्डर पहुँचा दिया गया है।":"यह ऑर्डर भेज दिया गया है।")+"</b><br>"
+      +nkCT("Cancellation and cancellation refunds are not available after dispatch. The broken-product and wrong-item policies still apply.","भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।")
+      +'<br><a href="'+wa+'" target="_blank" rel="noopener">'+nkCT("Help with this order on WhatsApp","WhatsApp पर इस ऑर्डर की सहायता")+"</a></div>";
+  }
+  if(!nkCanCancel(o))return "";
+  nkCancelStyle();
+  return '<span data-nk-noi18n><button type="button" class="abtn s nk-cx-btn" style="margin-top:8px;background:#7a1f1f;color:#fff6e8" data-oid="'+e(o.id)+'" onclick="nkCancelOrder(this.dataset.oid)">'+nkCT("Cancel Order","ऑर्डर रद्द करें")+'</button><small class="nk-cx-note">'+nkCT("You can cancel this order at any time before it is dispatched. After dispatch, cancellation and cancellation refunds are not available.","आप इस ऑर्डर को भेजे जाने से पहले कभी भी रद्द कर सकते हैं। भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं।")+"</small></span>";
+}
+function nkCancelRefundPreviewHTML(o){
+  var total=R(+o.total||0);
+  if(o.mid==="cod")return "<b>"+nkCT("Refund","रिफंड")+":</b> "+nkCT("no payment was taken for this Cash on Delivery order, so no refund is due.","इस कैश ऑन डिलीवरी ऑर्डर के लिए कोई भुगतान नहीं लिया गया है, इसलिए कोई रिफंड देय नहीं है।");
+  if((o.stage||"placed")==="confirmed")return "<b>"+nkCT("Full refund","पूरा रिफंड")+": "+total+"</b><br>"+nkCT("Your payment has been verified. If you cancel now, the full amount will be sent manually by Nai Kala. Refunds are not automatic or instant; the refund status will be shown on this order.","आपका भुगतान सत्यापित हो चुका है। यदि आप अभी रद्द करते हैं, तो पूरी राशि नई कला द्वारा मैनुअल रूप से भेजी जाएगी। रिफंड स्वचालित या तुरंत नहीं हैं; रिफंड स्थिति इस ऑर्डर पर दिखाई जाएगी।");
+  return "<b>"+nkCT("Payment verification pending","भुगतान सत्यापन लंबित है")+"</b><br>"+nkCT("If your payment is found to have been received, the full amount of ","यदि आपका भुगतान प्राप्त हुआ पाया जाता है, तो ")+total+nkCT(" will be refunded manually by Nai Kala. Refunds are not automatic or instant; the refund status will be shown on this order."," की पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी। रिफंड स्वचालित या तुरंत नहीं हैं; रिफंड स्थिति इस ऑर्डर पर दिखाई जाएगी।");
+}
+var _nkCancelId="",_nkCancelBusy=false;
+function nkCancelClose(){
+  if(_nkCancelBusy)return;
+  var d=document.getElementById("nkCancelSheet");if(d)d.remove();
+  _nkCancelId="";document.body.style.overflow="";
+}
+function nkCancelError(msg){
+  var el=document.getElementById("nkCancelErr");
+  if(el){el.textContent=msg||"";el.style.display=msg?"block":"none";if(msg)try{el.scrollIntoView({behavior:"smooth",block:"center"})}catch(_){}}
+}
+function nkCancelReasonChange(){
+  var picked=document.querySelector('input[name="nkCancelReason"]:checked');
+  var lbl=document.getElementById("nkCancelNoteLabel"),ta=document.getElementById("nkCancelNote");
+  var other=!!picked&&picked.value==="other";
+  if(lbl)lbl.textContent=other?nkCT("Please tell us the reason (required)","कृपया कारण बताएँ (आवश्यक)"):nkCT("Anything else we should know? (optional)","कुछ और जो हमें जानना चाहिए? (वैकल्पिक)");
+  if(ta){ta.required=other;ta.setAttribute("aria-required",String(other))}
+  nkCancelError("");
 }
 function nkCancelOrder(id){
-  const o=(A.orders||[]).find(function(x){return x.id===id;});
-  if(!o) return toast2("Order nahi mila");
-  if(!nkCanCancel(o)) return toast2("2 ghante ke baad cancel nahi ho sakta");
-  if(!confirm(window.nkLang==="hi"?("ऑर्डर "+id+" रद्द करें? ऑर्डर केवल देने के 2 घंटे के भीतर, प्राप्त अवस्था में रहते हुए रद्द किया जा सकता है। यदि भुगतान किया गया था, तो मालिक सत्यापन के बाद रिफंड करेगा।"):("Cancel order "+id+"? Orders can be cancelled only within 2 hours of placing them, while still in the placed stage. If payment was made, the owner will refund it after verification."))) return;
-  const u=(A.users||[]).find(function(x){return x.phone===A.meSession;});
-  const wu=(A.whUsers&&A.whUsers.find(function(x){return x.phone===A.whSession;}));
-  const loginId=(u&&u.id)||(wu&&wu.id)||"";
-  fetch(nkApi("/api/order/cancel-customer"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,loginId:loginId})}).then(function(r){return r.json();}).catch(function(){return null;}).then(function(j){
-    if(!j||!j.ok){ toast2((j&&j.error)||"Cancel nahi ho paya — dobara try karein"); return; }
-    o.stage="cancelled"; o.cancelledBy="customer"; save();
-    toast2("Order cancel ho gaya hai — agar payment kar diya tha to refund owner verify karke karega");
-    if(((location.hash||"").indexOf("#/done")===0)){ try{done();}catch(_){} }
-    else if((location.hash||"")==="#/me"){ try{meView();}catch(_){} }
-  });
+  var o=(A.orders||[]).find(function(x){return x.id===id});
+  if(!o&&window.nkFC&&window.nkFC.orders)o=window.nkFC.orders.find(function(x){return x.id===id});
+  if(!o)return toast2(nkCT("Order not found","ऑर्डर नहीं मिला"));
+  if(!nkCanCancel(o))return toast2(nkCT("This order can no longer be cancelled.","यह ऑर्डर अब रद्द नहीं किया जा सकता।"));
+  nkCancelStyle();
+  var old=document.getElementById("nkCancelSheet");if(old)old.remove();
+  _nkCancelId=id;_nkCancelBusy=false;
+  var d=document.createElement("div");
+  d.id="nkCancelSheet";d.className="nk-cx-ov";d.setAttribute("data-nk-noi18n","");
+  d.innerHTML='<div class="nk-cx-sheet" role="dialog" aria-modal="true" aria-labelledby="nkCancelTitle">'
+    +'<div class="nk-cx-head"><div><h3 id="nkCancelTitle">'+nkCT("Cancel this order?","यह ऑर्डर रद्द करें?")+"</h3><small>Order ID: "+e(o.id)+'</small></div><button type="button" class="nk-cx-x" aria-label="'+nkCT("Close","बंद करें")+'" onclick="nkCancelClose()">&times;</button></div>'
+    +'<div class="nk-cx-body"><fieldset><legend>'+nkCT("Why would you like to cancel?","आप ऑर्डर क्यों रद्द करना चाहते हैं?")+"</legend>"
+    +NK_CANCEL_REASONS.map(function(r){return '<label class="nk-cx-opt"><input type="radio" name="nkCancelReason" value="'+r[0]+'" onchange="nkCancelReasonChange()"><span>'+e(nkCT(r[1],r[2]))+"</span></label>"}).join("")
+    +'</fieldset><label class="nk-cx-lbl" id="nkCancelNoteLabel" for="nkCancelNote">'+nkCT("Anything else we should know? (optional)","कुछ और जो हमें जानना चाहिए? (वैकल्पिक)")+'</label>'
+    +'<textarea class="nk-cx-ta" id="nkCancelNote" maxlength="500" rows="3"></textarea>'
+    +'<div class="nk-cx-refundbox">'+nkCancelRefundPreviewHTML(o)+"</div>"
+    +'<div class="nk-cx-err" id="nkCancelErr" role="alert" aria-live="polite"></div>'
+    +'<div class="nk-cx-acts"><button type="button" class="nk-cx-go" id="nkCancelGo" onclick="nkCancelSubmit()">'+nkCT("Confirm cancellation","रद्दीकरण की पुष्टि करें")+'</button>'
+    +'<button type="button" class="nk-cx-keep" id="nkCancelKeep" onclick="nkCancelClose()">'+nkCT("Keep my order","मेरा ऑर्डर रखें")+"</button></div></div></div>";
+  d.addEventListener("click",function(ev){if(ev.target===d)nkCancelClose()});
+  d.addEventListener("keydown",function(ev){if(ev.key==="Escape")nkCancelClose()});
+  document.body.appendChild(d);
+  document.body.style.overflow="hidden";
+  try{d.querySelector(".nk-cx-sheet").scrollTop=0}catch(_){}
 }
+function nkCancelApply(o,src,fallback){
+  var fields=["stage","cancelledBy","cancelReasonCode","cancelReason","cancelledAt","stageBeforeCancel","refundStatus","refundAmount","refundReference","refundSentAt"];
+  fields.forEach(function(k){
+    if(src&&src[k]!=null&&src[k]!=="")o[k]=src[k];
+    else if(fallback&&fallback[k]!=null)o[k]=fallback[k];
+  });
+  o.stage="cancelled";
+  delete o.cancelNote;
+}
+function nkCancelSubmit(){
+  if(_nkCancelBusy)return;
+  var id=_nkCancelId;
+  var o=(A.orders||[]).find(function(x){return x.id===id});
+  if(!o&&window.nkFC&&window.nkFC.orders)o=window.nkFC.orders.find(function(x){return x.id===id});
+  if(!o){nkCancelError(nkCT("Order not found. Please close this and try again.","ऑर्डर नहीं मिला। कृपया इसे बंद करके फिर प्रयास करें।"));return}
+  var picked=document.querySelector('input[name="nkCancelReason"]:checked');
+  if(!picked){nkCancelError(nkCT("Please choose a reason for cancelling.","कृपया रद्द करने का कारण चुनें।"));return}
+  var reasonCode=picked.value;
+  var ta=document.getElementById("nkCancelNote"),note=ta?String(ta.value||"").trim():"";
+  if(reasonCode==="other"&&!note){nkCancelError(nkCT("Please tell us the reason in the box above.","कृपया ऊपर दिए बॉक्स में कारण बताएँ।"));if(ta)ta.focus();return}
+  var stageBefore=o.stage||"placed";
+  var u=(A.users||[]).find(function(x){return x.phone===A.meSession});
+  var wu=(A.whUsers&&A.whUsers.find(function(x){return x.phone===A.whSession}));
+  var su=(window.nkFC&&window.nkFC.customer)||null;
+  var loginId=(su&&su.id)||(u&&u.id)||(wu&&wu.id)||"";
+  _nkCancelBusy=true;nkCancelError("");
+  var go=document.getElementById("nkCancelGo"),keep=document.getElementById("nkCancelKeep");
+  if(go){go.disabled=true;go.textContent=nkCT("Cancelling… please wait","रद्द किया जा रहा है… कृपया प्रतीक्षा करें")}
+  if(keep)keep.disabled=true;
+  var headers={"Content-Type":"application/json"};
+  try{Object.assign(headers,window.nkFCCustomerHeaders?window.nkFCCustomerHeaders():{})}catch(_){}
+  function fail(msg){
+    _nkCancelBusy=false;
+    if(go){go.disabled=false;go.textContent=nkCT("Confirm cancellation","रद्दीकरण की पुष्टि करें")}
+    if(keep)keep.disabled=false;
+    nkCancelError(msg);
+  }
+  fetch(nkApi("/api/order/cancel-customer"),{method:"POST",headers:headers,body:JSON.stringify({id:id,loginId:loginId,reasonCode:reasonCode,note:note})})
+   .then(function(r){return r.json().catch(function(){return null}).then(function(j){return {status:r.status,j:j}})})
+   .catch(function(){return null})
+   .then(function(res){
+     if(!res){fail(nkCT("The server could not be reached, so nothing was changed. Please check your internet and try again.","सर्वर से संपर्क नहीं हो सका, इसलिए कुछ भी बदला नहीं गया। कृपया इंटरनेट जाँचकर फिर प्रयास करें।"));return}
+     var j=res.j;
+     if(res.status===409){fail(nkCT("This order can no longer be cancelled. It may already have been dispatched, and cancellation and cancellation refunds are not available after dispatch. Please close this to see the latest status, or contact Nai Kala on WhatsApp.","यह ऑर्डर अब रद्द नहीं किया जा सकता। यह भेजा जा चुका हो सकता है, और भेजे जाने के बाद रद्द करना तथा रद्दीकरण रिफंड उपलब्ध नहीं हैं। नवीनतम स्थिति देखने के लिए इसे बंद करें, या WhatsApp पर नई कला से संपर्क करें।"));try{delete _nkTrkFetch[id];refreshOrderStage(o)}catch(_){}return}
+     if(!j||!j.ok){fail((j&&j.error)||nkCT("The order could not be cancelled. Nothing was changed; please try again.","ऑर्डर रद्द नहीं हो सका। कुछ भी बदला नहीं गया; कृपया फिर प्रयास करें।"));return}
+     var src=j.order||j;
+     var label=(NK_CANCEL_REASONS.find(function(x){return x[0]===reasonCode})||[])[1]||"";
+     var fallback={cancelledBy:"customer",cancelReasonCode:reasonCode,cancelReason:label,cancelledAt:new Date().toISOString(),stageBeforeCancel:stageBefore,
+       refundStatus:o.mid==="cod"?"not_due":stageBefore==="confirmed"?"pending":"check",
+       refundAmount:o.mid==="cod"?0:(+o.total||0)};
+     nkCancelApply(o,src,fallback);
+     try{
+       var local=(A.orders||[]).find(function(x){return x.id===id});if(local&&local!==o)nkCancelApply(local,src,fallback);
+       if(window.nkFC&&window.nkFC.orders){var fo=window.nkFC.orders.find(function(x){return x.id===id});if(fo&&fo!==o)nkCancelApply(fo,src,fallback)}
+       save();
+     }catch(_){}
+     _nkCancelBusy=false;nkCancelClose();
+     toast2(nkCT("Your order has been cancelled. The refund status is shown on the order.","आपका ऑर्डर रद्द कर दिया गया है। रिफंड स्थिति ऑर्डर पर दिखाई गई है।"));
+     if((location.hash||"").indexOf("#/done")===0){try{done()}catch(_){}}
+     else if((location.hash||"")==="#/me"){try{if(window.nkFC&&window.nkFC.customer&&window.nkFCMeView)window.nkFCMeView();else meView()}catch(_){}}
+   });
+}
+/* Invoice address: state and country where the data exists, never twice. */
+function nkCustomerAddressLines(c){
+  c=c||{};
+  var clean=function(v){return String(v==null?"":v).trim().replace(/ +/g," ")};
+  var address=clean(c.address),city=clean(c.city),district=clean(c.district),state=clean(c.state),pin=clean(c.pin),country=clean(c.country);
+  var seen=(address+" "+city+" "+district).toLowerCase();
+  var lines=[];
+  if(address)lines.push(address);
+  var cityLine=[city,(district&&district.toLowerCase()!==city.toLowerCase())?district:""].filter(Boolean).join(", ");
+  if(cityLine)lines.push(cityLine);
+  var stateLine="";
+  if(state&&seen.indexOf(state.toLowerCase())<0)stateLine=state;
+  if(pin&&seen.indexOf(pin)<0)stateLine=stateLine?stateLine+" - "+pin:pin;
+  if(stateLine)lines.push(stateLine);
+  var all=lines.join(" ").toLowerCase();
+  if(country){if(all.indexOf(country.toLowerCase())<0)lines.push(country)}
+  else if((state||pin||city)&&!/(^|[^a-z])india([^a-z]|$)/.test(all))lines.push("India");
+  return lines;
+}
+function nkBillAddressHTML(c){return nkCustomerAddressLines(c).map(function(x){return e(x)}).join("<br>")}
+function nkCustomerAddressText(c){return nkCustomerAddressLines(c).join(", ")}
 function trkHTML(o,fromIdx){
   const stg=o.stage||"placed";
-  if(stg=="cancelled")return '<div class="trk-box" style="border-color:#a32"><b style="color:#a32">✕ Ye order cancel ho chuka hai.</b><br><small>Agar payment kar diya tha to refund owner verify karke karega.</small></div>';
+  if(stg=="cancelled")return '<div class="trk-box" style="border-color:#7a1f1f"><b style="color:#7a1f1f">'+nkCT("This order is cancelled.","यह ऑर्डर रद्द है।")+"</b>"+nkCancelInfoHTML(o)+"</div>";
   const idx=Math.max(0,TRK_STAGES.findIndex(x=>x[0]==stg));
   const startPct=((fromIdx!=null?fromIdx:idx)/3)*100;
   const cMail=o.customer&&o.customer.email?o.customer.email:"";
@@ -2849,10 +3069,16 @@ function refreshOrderStage(o){
     var st=String(j.stage);
     if(["placed","confirmed","dispatched","delivered","cancelled"].indexOf(st)<0) return;
     var by=(j.cancelledBy==="customer"||j.cancelledBy==="admin")?j.cancelledBy:(st==="cancelled"?o.cancelledBy:"");
-    if((o.stage||"placed")===st&&(o.cancelledBy||"")===(by||"")) return;
+    /* Contract fields are copied only if the server sends them here;
+       cancelNote is admin-only and is deliberately never copied. */
+    var cxFields=["cancelReasonCode","cancelReason","cancelledAt","stageBeforeCancel","refundStatus","refundAmount","refundReference","refundSentAt"];
+    var cxChanged=cxFields.some(function(k){return j[k]!=null&&String(o[k]==null?"":o[k])!==String(j[k])});
+    if((o.stage||"placed")===st&&(o.cancelledBy||"")===(by||"")&&!cxChanged) return;
     var prev=o.stage||"placed";
     o.stage=st; o.prevStage=prev; o.cancelledBy=by||"";
-    try{ var ex=(A.orders||[]).find(function(x){return x.id==o.id}); if(ex){ ex.stage=st; ex.prevStage=prev; ex.cancelledBy=by||""; } save(); }catch(_){}
+    cxFields.forEach(function(k){if(j[k]!=null)o[k]=j[k]});
+    delete o.cancelNote;
+    try{ var ex=(A.orders||[]).find(function(x){return x.id==o.id}); if(ex&&ex!==o){ ex.stage=st; ex.prevStage=prev; ex.cancelledBy=by||""; cxFields.forEach(function(k){if(j[k]!=null)ex[k]=j[k]}); delete ex.cancelNote; } save(); }catch(_){}
     if((location.hash||"").indexOf("#/done")===0){ try{ done(); }catch(_){} }
     else if((location.hash||"")==="#/me"){ try{ meView(); }catch(_){} }
   }).catch(function(){});
@@ -2860,7 +3086,7 @@ function refreshOrderStage(o){
 function done(){body("inner");const ref=lastO||A.orders[0];if(!ref)return home();const o=A.orders.find(x=>x.id==ref.id)||ref;lastO=o;
 const curIdx=Math.max(0,TRK_STAGES.findIndex(x=>x[0]==(o.stage||"placed")));
 const fromIdx=trkLast[o.id]!=null?trkLast[o.id]:(o.prevStage?Math.max(0,TRK_STAGES.findIndex(x=>x[0]==o.prevStage)):curIdx);
-const sub=(!o.stage||o.stage=="placed")?(o.mid==="cod"?'<p class="nk-note">Order place ho gaya hai — payment delivery par hogi. Order confirm hone ke baad tracking update hoga.</p>':'<p class="nk-note"><b>UTR mil gaya hai — payment verify hone ke baad order confirm hoga.</b> Tab tak status verification pending hai. Bill neeche hai — copy ya download kar sakte hain. Dobara payment na karein.</p>'):o.stage==="cancelled"?'<p class="nk-note">Order cancel ho gaya hai — agar payment kar diya tha to refund verify karke kiya jayega.</p>':"";
+const sub=(!o.stage||o.stage=="placed")?(o.mid==="cod"?'<p class="nk-note">Order place ho gaya hai — payment delivery par hogi. Order confirm hone ke baad tracking update hoga.</p>':'<p class="nk-note"><b>UTR mil gaya hai — payment verify hone ke baad order confirm hoga.</b> Tab tak status verification pending hai. Bill neeche hai — copy ya download kar sakte hain. Dobara payment na karein.</p>'):o.stage==="cancelled"?"":"";
 $("app").innerHTML=`<section class="adm"><h2>${o.stage=="confirmed"?"Payment Done!":o.stage=="dispatched"?"Order Dispatched!":o.stage=="delivered"?"Order Delivered!":o.stage=="cancelled"?"Order Cancelled":o.mid==="cod"?"Order Placed!":"Order Received — Verification Pending"}</h2>${sub}<div class="ac">Order ID: <b>${e(o.id)}</b> <button class="abtn s" data-oid="${e(o.id)}" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.oid);toast2('Order ID copy ho gayi')">Copy</button>${o.customer&&o.customer.loginId?`<br>Customer ID: <b>${e(o.customer.loginId)}</b>`:""}</div>${trkHTML(o,fromIdx)}${nkBillHidden(o)?"":`<iframe class="inv" scrolling="no" title="Nai Kala invoice" srcdoc="${e(invoiceHTML(o))}"></iframe><button class="abtn" data-oid="${e(o.id)}" onclick="dlInv(this.dataset.oid)">Download Invoice</button>`} <button class="abtn s" onclick="location.hash='#/'">Home</button></section>`;
 animTruckTo(o,fromIdx);refreshOrderStage(o);nkDonePoll(o);nkBotVis();}
 var _nkDonePoll=null;
@@ -2908,7 +3134,7 @@ const num=(q.match(/\d{3,6}/)||[])[0];
 const oid=(t.match(/NK-\d{8}-\d{4,8}/i)||[])[0];
 if(oid||/track|order status|status|mera order|kahan|कहाँ|ट्रैक/.test(q)){
   const o=oid?A.orders.find(x=>x.id.toLowerCase()==oid.toLowerCase()):(lastO||A.orders[0]);
-  r=o?`<b>${nkBT("Order","ऑर्डर")} ${e(o.id)}</b><br>${nkBT("Status","स्थिति")}: <b>${e((o.stage||"placed").toUpperCase())}</b><br>${nkBT("Total","कुल राशि")}: <b>${R(o.total)}</b><br><a href="#/done" data-oid="${e(o.id)}" onclick="lastO=A.orders.find(x=>x.id==this.dataset.oid);botT()">${nkBT("View order status","ऑर्डर की स्थिति देखें")}</a>`:nkBT("No order was found. Please enter your Order ID to check its status.","कोई ऑर्डर नहीं मिला। स्थिति जानने के लिए कृपया अपना ऑर्डर आईडी लिखें।");
+  r=o?`<b>${nkBT("Order","ऑर्डर")} ${e(o.id)}</b><br>${nkBT("Status","स्थिति")}: <b>${e((o.stage||"placed").toUpperCase())}</b>${nkBillHidden(o)?"":"<br>"+nkBT("Total","कुल राशि")+": <b>"+R(o.total)+"</b>"}<br><a href="#/done" data-oid="${e(o.id)}" onclick="lastO=A.orders.find(x=>x.id==this.dataset.oid);botT()">${nkBT("View order status","ऑर्डर की स्थिति देखें")}</a>`:nkBT("No order was found. Please enter your Order ID to check its status.","कोई ऑर्डर नहीं मिला। स्थिति जानने के लिए कृपया अपना ऑर्डर आईडी लिखें।");
 }else if(/cart|bag|checkout|bill|invoice|टोकरी|बिल/.test(q)){
   r=A.cart.length?nkBT(`Your cart contains <b>${cartCount()}</b> item(s). Total: <b>${R(totT())}</b>.<br><a href="#/cart" onclick="botT()">View cart</a> · <a href="#/billing" onclick="botT()">Proceed to checkout</a>`,`आपकी टोकरी में <b>${cartCount()}</b> वस्तु हैं। कुल राशि: <b>${R(totT())}</b>।<br><a href="#/cart" onclick="botT()">टोकरी देखें</a> · <a href="#/billing" onclick="botT()">चेकआउट पर जाएँ</a>`):nkBT("Your cart is currently empty. <a href='#/s/marbles' onclick='botT()'>View the marble collection</a>","आपकी टोकरी अभी खाली है। <a href='#/s/marbles' onclick='botT()'>संगमरमर संग्रह देखें</a>");
 }else if(/categor|collection|kya kya|sab dikhao|list|श्रेणी|श्रेणियाँ/.test(q)){
@@ -2916,12 +3142,14 @@ if(oid||/track|order status|status|mera order|kahan|कहाँ|ट्रैक
 }else if(/custom|size|banwana|photo|bulk|gift|wedding|कार्विंग|उपहार|आकार/.test(q)){
   const wa=String(A.acct.wa||"").replace(/\D/g,"");
   r=nkBT(`Yes. We make Makrana marble carvings in custom sizes and designs.<br>Please send your preferred photo and size on WhatsApp: <a target="_blank" rel="noopener" href="https://wa.me/${wa}">Contact us on WhatsApp</a>`,`हाँ। हम पसंद के आकार और डिज़ाइन में मकराना संगमरमर की नक्काशी बनाते हैं।<br>कृपया अपनी पसंद की तस्वीर और आकार WhatsApp पर भेजें: <a target="_blank" rel="noopener" href="https://wa.me/${wa}">WhatsApp पर संपर्क करें</a>`);
+}else if(/cancel|refund|रद्द|रिफंड/.test(q)){
+  r=nkBT("<b>Cancellation and refunds</b><br>You can cancel your order at any time before it is dispatched, including after payment has been verified. Open <a href=\"#/me\" onclick=\"botT()\">Me &rarr; Orders</a>, select Cancel Order and choose a reason.<br>If payment was verified, the full amount will be refunded manually by Nai Kala. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. Refunds are not automatic or instant.<br>Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply.","<b>रद्दीकरण और रिफंड</b><br>आप अपना ऑर्डर भेजे जाने से पहले कभी भी रद्द कर सकते हैं, भुगतान सत्यापित होने के बाद भी। <a href=\"#/me\" onclick=\"botT()\">Me &rarr; Orders</a> खोलें, ऑर्डर रद्द करें चुनें और कारण चुनें।<br>यदि भुगतान सत्यापित हो चुका था, तो पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी। यदि सत्यापन अभी लंबित है और भुगतान प्राप्त हुआ पाया जाता है, तो पूरी राशि मैनुअल रूप से वापस की जाएगी। रिफंड स्वचालित या तुरंत नहीं हैं।<br>ऑर्डर भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।");
 }else if(/break|broken|damage|replace|return|safe|crack|टूटा|नुकसान|टूट|वापसी|बदल/.test(q)){
   r=nkBT("Please <b>record a video while opening or unboxing the parcel</b>. An opening video is required for a broken product. If the product is shown <b>fully broken on opening</b>, it will be replaced. <b>Minor or slight damage is not covered.</b>","कृपया <b>पार्सल खोलते समय वीडियो अवश्य बनाएँ</b>। टूटे हुए उत्पाद के लिए खोलते समय का वीडियो आवश्यक है। यदि उत्पाद <b>खोलते समय पूरी तरह टूटा हुआ</b> दिखे, तो उसे बदल दिया जाएगा। <b>मामूली या हल्की क्षति इसमें शामिल नहीं है।</b>");
 }else if(/pay|upi|cod|cash|bank|razorpay|भुगतान/.test(q)){
   r="<b>"+nkBT("Payment options","भुगतान के विकल्प")+":</b><br>"+A.pay.map(m=>e(m.name)+" — "+((m.on&&m.id!=="razorpay")?nkBT("available","उपलब्ध"):nkBT("not available","उपलब्ध नहीं"))).join("<br>");
 }else if(/deliver|ship|kab|days|free|डिलीवरी|कब आएगा/.test(q)){
-  r=nkBT("We deliver across India. <b>Delivery is free on orders of "+R(shipFree())+" or more</b>; below that, a "+R(shipFee())+" delivery charge applies. Orders are packed in a wooden crate and normal delivery takes <b>5–7 working days</b>.","हम पूरे भारत में डिलीवरी करते हैं। <b>"+R(shipFree())+" या उससे अधिक के ऑर्डर पर डिलीवरी निःशुल्क है</b>; उससे कम पर "+R(shipFee())+" डिलीवरी शुल्क लगता है। ऑर्डर लकड़ी के क्रेट में पैक किया जाता है और सामान्य डिलीवरी में <b>5–7 कार्यदिवस</b> लगते हैं।");
+  r=nkBT("We deliver across India. <b>Delivery is free on orders of "+R(shipFree())+" or more</b>; below that, a "+R(shipFee())+" delivery charge applies. Orders are packed in a wooden crate. Nai Kala handles dispatch itself when an order comes in, and no delivery date is promised on this website.","हम पूरे भारत में डिलीवरी करते हैं। <b>"+R(shipFree())+" या उससे अधिक के ऑर्डर पर डिलीवरी निःशुल्क है</b>; उससे कम पर "+R(shipFee())+" डिलीवरी शुल्क लगता है। ऑर्डर लकड़ी के क्रेट में पैक किया जाता है। ऑर्डर आने पर नई कला स्वयं भेजने की व्यवस्था करती है, और इस वेबसाइट पर डिलीवरी की तारीख़ का वादा नहीं किया जाता।");
 }else if(/contact|phone|whatsapp|email|call|address|संपर्क|फ़ोन|पता/.test(q)){
   r=`${nkBT("Phone","फ़ोन")}: ${e(A.acct.phone)}<br>WhatsApp: ${e(A.acct.wa)}<br>${nkBT("Email","ईमेल")}: ${e(A.acct.email)}`;
 }else if(/discount|offer|coupon|sale|छूट|ऑफ़र|कूपन/.test(q)){
@@ -3261,11 +3489,13 @@ function nkAddrSeed(){
   const u=(typeof meU==="function")?meU():null;
   if((!cust.addresses||!cust.addresses.length)&&u&&u.addresses&&u.addresses.length){ cust.addresses=u.addresses.slice(); }
   if(!cust.addresses) cust.addresses=[];
+  cust.addresses=cust.addresses.filter(a=>a&&!/sample/i.test(String(a.label||"")));
   if(!cust.addresses.length&&cust.address){
     cust.addresses.push({label:"Address 1",name:cust.name||"",phone:cust.phone||"",address:cust.address||"",city:cust.city||"",district:cust.district||"",state:cust.state||"",pin:cust.pin||""});
     nkSaveCustomer();
   }
-  if(nkAddrSel>=cust.addresses.length) nkAddrSel=0;
+  /* The checked radio must be the address in use, or none after an edit. */
+  nkAddrSel=cust.addresses.findIndex(a=>a.address===cust.address&&a.city===cust.city&&a.pin===cust.pin&&(!a.state||!cust.state||a.state===cust.state));
 }
 function nkAddrSyncUser(){ try{ const u=(typeof meU==="function")?meU():null; if(u){ u.addresses=(cust.addresses||[]).slice(); save(); } }catch(_){} }
 function nkAddrSave(){
@@ -4422,7 +4652,7 @@ window.emailInvoiceHTML=function(o,shot){
   return '<div style="max-width:600px;margin:0 auto;font-family:Georgia,serif;color:#222;background:#fffdf8;border:1px solid #d4af37">'
   +'<div style="background:#7a1f1f;color:#e8cd85;padding:18px;text-align:center"><div style="font-size:26px;letter-spacing:3px;font-weight:bold">NAI KALA</div><div style="font-size:12px;letter-spacing:2px;margin-top:4px">नई कला · NAI FOUNDATION</div><div style="font-size:13px;margin-top:10px;color:#ffffff">INVOICE — '+e(o.id)+'<br>'+ds+'</div></div>'
   +'<div style="padding:16px">'
-  +'<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><td style="vertical-align:top;width:50%"><b style="color:#7a1f1f">BILLED TO</b><br><b>'+e(c.name||'')+'</b><br>'+e(c.address||'')+'<br>'+e(c.city||'')+' '+e(c.pin||'')+'<br>'+e(c.phone||'')+' · '+e(c.email||'')+'</td><td style="vertical-align:top"><b style="color:#7a1f1f">PAYMENT</b><br>'+e(nkMethod)+'<br>UTR / Txn ID: <b>'+e(o.utr||'')+'</b><br>Status: <b>'+nkStatus+'</b><br>'+dt.toLocaleString('en-IN')+'</td></tr></table>'
+  +'<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><td style="vertical-align:top;width:50%"><b style="color:#7a1f1f">BILLED TO</b><br><b>'+e(c.name||'')+'</b><br>'+nkBillAddressHTML(c)+'<br>'+e(c.phone||'')+' · '+e(c.email||'')+'</td><td style="vertical-align:top"><b style="color:#7a1f1f">PAYMENT</b><br>'+e(nkMethod)+'<br>UTR / Txn ID: <b>'+e(o.utr||'')+'</b><br>Status: <b>'+nkStatus+'</b><br>'+dt.toLocaleString('en-IN')+'</td></tr></table>'
   +'<table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:14px"><tr style="background:#7a1f1f;color:#ffffff"><th style="padding:8px 10px;text-align:left">#</th><th style="padding:8px 10px;text-align:left">Item</th><th style="padding:8px 10px;text-align:center">Qty</th><th style="padding:8px 10px;text-align:right">Rate</th><th style="padding:8px 10px;text-align:right">Amount</th></tr>'+rows+'</table>'
   +'<div style="text-align:right;font-size:14px;margin-top:10px;line-height:1.7">'+((+o.saleDiscount)?'Items before sale: <b>'+R((o.subtotal!=null?o.subtotal:o.total)+(+o.saleDiscount))+'</b><br>Sale discount: <b>-'+R(+o.saleDiscount)+'</b><br>':'')+'Subtotal: <b>'+R(o.subtotal!=null?o.subtotal:o.total)+'</b><br>'+((+o.discount)?'Coupon discount: <b>-'+R(+o.discount)+'</b><br>':'')+'Delivery: <b>'+((o.delivery||0)>0?R(o.delivery):'FREE')+'</b><br><span style="font-size:17px">Total: <b>'+R(o.total)+'</b></span></div>'
   +'<div style="margin-top:14px">'+stamp+'</div>'
@@ -4445,7 +4675,7 @@ window.nkNotifyOrder=function(o){
   try{
     try{if(typeof emailInvoiceHTML==="function"){invA=emailInvoiceHTML(o,o.shot||"");inv=emailInvoiceHTML(o,"")}}catch(_){}
     if(!invA){try{if(typeof invoiceHTML==="function"){inv=invoiceHTML(o)||""}}catch(_){inv=""}try{if(typeof adminBillHTML==="function"){invA=adminBillHTML(o)||inv}}catch(_){invA=inv}}
-    var payload=JSON.stringify({order:{id:o.id,total:o.total,method:o.method||"",mid:o.mid||"",utr:o.utr||"",shot:o.shot||"",stage:o.stage||"placed",tier:o.tier||"customer",subtotal:o.subtotal,discount:o.discount,delivery:o.delivery,items:(o.items||[]).map(function(x){return{name:x.name,qty:x.qty,price:x.price,k:x.k,skey:x.skey||nkSkeyFromK(x.k),saleId:x.saleId||""}}),sales:o.sales||[],saleDiscount:o.saleDiscount||0,couponCode:o.couponCode||"",settingsUpdatedAt:o.settingsUpdatedAt||0,customer:{name:(o.customer||{}).name||"",phone:(o.customer||{}).phone||"",email:(o.customer||{}).email||"",address:(o.customer||{}).address||"",city:(o.customer||{}).city||"",pin:(o.customer||{}).pin||"",loginId:(o.customer||{}).loginId||""},date:o.date||""},invoiceHtml:invA,customerInvoiceHtml:inv});
+    var payload=JSON.stringify({order:{id:o.id,total:o.total,method:o.method||"",mid:o.mid||"",utr:o.utr||"",shot:o.shot||"",stage:o.stage||"placed",tier:o.tier||"customer",subtotal:o.subtotal,discount:o.discount,delivery:o.delivery,items:(o.items||[]).map(function(x){return{name:x.name,qty:x.qty,price:x.price,k:x.k,skey:x.skey||nkSkeyFromK(x.k),saleId:x.saleId||""}}),sales:o.sales||[],saleDiscount:o.saleDiscount||0,couponCode:o.couponCode||"",settingsUpdatedAt:o.settingsUpdatedAt||0,customer:{name:(o.customer||{}).name||"",phone:(o.customer||{}).phone||"",email:(o.customer||{}).email||"",address:(o.customer||{}).address||"",city:(o.customer||{}).city||"",district:(o.customer||{}).district||"",state:(o.customer||{}).state||"",pin:(o.customer||{}).pin||"",loginId:(o.customer||{}).loginId||""},date:o.date||""},invoiceHtml:invA,customerInvoiceHtml:inv});
   }catch(_){return Promise.resolve({ok:false,error:"The order could not be prepared. Please refresh the page and try again. Do not pay again.",kind:"build"});}
   var bytes=payload.length;
   try{bytes=new TextEncoder().encode(payload).length;}catch(_){}
@@ -5242,7 +5472,7 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
     + '<h2>Delivery</h2>'
     + '<p>Delivery is FREE on orders of __NK_SHIP_FREE__ or more. For orders below __NK_SHIP_FREE__, a delivery fee of __NK_SHIP_FEE__ applies. We deliver across India. Delivery time depends on your location and the courier. Your items are packed carefully, but marble is fragile, so please check your package when it arrives. If anything arrives damaged, please see our Refund &amp; Return Policy.</p>'
     + '<h2>Cancellation</h2>'
-    + '<p>You can cancel your order within 2 hours of placing it, while it is still in the \u201cplaced\u201d stage. Once the owner confirms or dispatches your order, it can no longer be cancelled. To cancel, use the Cancel button on your order, or message us on WhatsApp.</p>'
+    + '<p>You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies in our Refund &amp; Return Policy still apply.</p>'
     + '<h2>Credits</h2>'
     + '<p>On confirmed orders, you earn loyalty credits. When you reach 30 credits, you receive a FREE Taj Mahal (3 inch) as a gift. Credits have no cash value, cannot be exchanged for money, and cannot be transferred to another person.</p>'
     + '<h2>Fair use</h2>'
@@ -5257,11 +5487,11 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
     + '<h2>Wrong item</h2>'
     + '<p>If you receive a different item from what you ordered, please tell us within 48 hours of delivery. Message us on WhatsApp ' + CONTACT + ' with your Order ID and photos of the item and its packaging. We will arrange a replacement or a full refund, as you prefer.</p>'
     + '<h2>Cancellation</h2>'
-    + '<p>You can cancel your order within 2 hours of placing it, while it is still in the \u201cplaced\u201d stage. Once the order is confirmed or dispatched, it can no longer be cancelled. When a cancellation is accepted, your refund is sent to your original payment method within 5-7 business days.</p>'
+    + '<p>You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply.</p>'
     + '<h2>Change of mind</h2>'
     + '<p>Because our products are handmade and fragile, we cannot accept returns only because you changed your mind. Please check the product photos, size and price carefully before ordering. If you are unsure about an item, message us on WhatsApp before you order and we will help you choose.</p>'
     + '<h2>How refunds are paid</h2>'
-    + '<p>Refunds are paid back to the same UPI ID or bank account you paid from, within 5-7 business days after we approve your return or cancellation. The time it takes for the money to appear in your account depends on your bank or UPI app.</p>'
+    + '<p>Refunds are sent manually by Nai Kala to the same UPI ID or bank account you paid from; they are not automatic or instant. Your order shows the refund status, and the refund reference once the refund has been sent. The time it takes for the money to appear in your account depends on your bank or UPI app.</p>'
     + '<h2>How to ask for a return or refund</h2>'
     + '<p>Message us on WhatsApp ' + CONTACT + ' with your Order ID, the opening/unboxing video for a broken product or photos for a wrong item, and, where a refund applies, the UPI ID or bank details where the refund should go. We will reply as soon as we can and guide you through the next step.</p>'
     + '<h2>Items that cannot be returned</h2>'
@@ -5536,7 +5766,7 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
     try{
       var o = (A.orders || []).find(function(x){ return String(x.id || '').toLowerCase() === oid.toLowerCase(); });
       if(o){
-        done('<b>' + nkBT('Order ','ऑर्डर ') + e(o.id) + '</b><br>' + nkBandhuStageText(o.stage || 'placed') + '<br>' + nkBT('Total','कुल राशि') + ': <b>' + R(o.total) + '</b><br><a href="#/done" data-oid="' + e(o.id) + '" onclick="lastO=A.orders.find(x=>x.id==this.dataset.oid);botT()">' + nkBT('View order status','ऑर्डर की स्थिति देखें') + '</a>');
+        done('<b>' + nkBT('Order ','ऑर्डर ') + e(o.id) + '</b><br>' + nkBandhuStageText(o.stage || 'placed') + (nkBillHidden(o) ? '' : '<br>' + nkBT('Total','कुल राशि') + ': <b>' + R(o.total) + '</b>') + '<br><a href="#/done" data-oid="' + e(o.id) + '" onclick="lastO=A.orders.find(x=>x.id==this.dataset.oid);botT()">' + nkBT('View order status','ऑर्डर की स्थिति देखें') + '</a>');
         return;
       }
     }catch(_){}
@@ -5644,6 +5874,12 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
         nkBandhuTrackLive(oidM[1]);
         return;
       }
+      /* 3b. cancellation / refund policy */
+      if(/cancel|refund|रद्द|रिफंड/.test(q)){
+        inp.value = ''; botSay(e(orig), 1);
+        nkBandhuSay(nkBT("<b>Cancellation and refunds</b><br>You can cancel your order at any time before it is dispatched, including after payment has been verified. Open <a href=\"#/me\" onclick=\"botT()\">Me &rarr; Orders</a>, select Cancel Order and choose a reason.<br>If payment was verified, the full amount will be refunded manually by Nai Kala. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. Refunds are not automatic or instant.<br>Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply.","<b>रद्दीकरण और रिफंड</b><br>आप अपना ऑर्डर भेजे जाने से पहले कभी भी रद्द कर सकते हैं, भुगतान सत्यापित होने के बाद भी। <a href=\"#/me\" onclick=\"botT()\">Me &rarr; Orders</a> खोलें, ऑर्डर रद्द करें चुनें और कारण चुनें।<br>यदि भुगतान सत्यापित हो चुका था, तो पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी। यदि सत्यापन अभी लंबित है और भुगतान प्राप्त हुआ पाया जाता है, तो पूरी राशि मैनुअल रूप से वापस की जाएगी। रिफंड स्वचालित या तुरंत नहीं हैं।<br>ऑर्डर भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।"), 650);
+        return;
+      }
       /* 4. track karna hai (bina ID ke) */
       if(/track|ट्रैक|mera order|order status|मेरा ऑर्डर|ऑर्डर की स्थिति/.test(q)){
         inp.value = ''; botSay(e(orig), 1);
@@ -5687,7 +5923,7 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
       /* 10. delivery (sahi rates: ₹400+ FREE, usse kam ₹80) */
       if(/deliver|ship|kab aayega|kitne din|free delivery|delivery charge|delivery kab|parcel kab|डिलीवरी|कब आएगा/.test(q)){
         inp.value = ''; botSay(e(orig), 1);
-        nkBandhuSay(nkBT('<b>Delivery</b><br><b>Free delivery</b> on orders of <b>'+R(shipFree())+' or more</b>.<br>A '+R(shipFee())+' delivery charge applies below '+R(shipFree())+'.<br>Delivery is available across India in 5–7 working days.<br>Each piece is packed in a wooden crate.','<b>डिलीवरी</b><br><b>'+R(shipFree())+' या उससे अधिक</b> के ऑर्डर पर <b>निःशुल्क डिलीवरी</b>।<br>'+R(shipFree())+' से कम पर '+R(shipFee())+' डिलीवरी शुल्क लगता है।<br>पूरे भारत में 5–7 कार्यदिवसों में डिलीवरी उपलब्ध है।<br>प्रत्येक वस्तु लकड़ी के क्रेट में पैक की जाती है।'), 650);
+        nkBandhuSay(nkBT('<b>Delivery</b><br><b>Free delivery</b> on orders of <b>'+R(shipFree())+' or more</b>.<br>A '+R(shipFee())+' delivery charge applies below '+R(shipFree())+'.<br>Delivery is available across India. Nai Kala handles dispatch itself when an order comes in, and no delivery date is promised on this website.<br>Each piece is packed in a wooden crate.','<b>डिलीवरी</b><br><b>'+R(shipFree())+' या उससे अधिक</b> के ऑर्डर पर <b>निःशुल्क डिलीवरी</b>।<br>'+R(shipFree())+' से कम पर '+R(shipFee())+' डिलीवरी शुल्क लगता है।<br>पूरे भारत में डिलीवरी उपलब्ध है। ऑर्डर आने पर नई कला स्वयं भेजने की व्यवस्था करती है, और इस वेबसाइट पर डिलीवरी की तारीख़ का वादा नहीं किया जाता।<br>प्रत्येक वस्तु लकड़ी के क्रेट में पैक की जाती है।'), 650);
         return;
       }
       /* 11. guide / help */
@@ -7099,7 +7335,7 @@ var D={
 "Select an installed UPI app. The payee details and order amount will be filled in automatically.":"फ़ोन में मौजूद UPI ऐप चुनें। प्राप्तकर्ता का विवरण और ऑर्डर राशि अपने आप भर जाएँगे।",
 "UPI app did not open?":"UPI ऐप नहीं खुला?","I have paid — continue":"मैंने भुगतान कर दिया — आगे बढ़ें","Cancel payment":"भुगतान रद्द करें",
 "Continue payment":"भुगतान जारी रखें","Close payment":"भुगतान बंद करें","Payment is currently unavailable":"भुगतान अभी उपलब्ध नहीं है",
-"Return to Checkout":"चेकआउट पर वापस","← Back to Payment":"← भुगतान पर वापस","Payment Proof":"भुगतान प्रमाण","Amount Paid":"भुगतान राशि",
+"Return to Checkout":"चेकआउट पर वापस","← Back to Payment":"← भुगतान पर वापस","Payment Proof":"भुगतान प्रमाण","Amount to verify":"सत्यापन हेतु राशि",
 "Screenshot Added":"स्क्रीनशॉट जुड़ गया","Screenshot Required":"स्क्रीनशॉट आवश्यक","UTR: 12 digits":"UTR: 12 अंक","UTR: exactly 12 digits":"UTR: ठीक 12 अंक",
 "Payment Screenshot":"भुगतान स्क्रीनशॉट","Remove Screenshot":"स्क्रीनशॉट हटाएँ","UTR / Reference Number":"UTR / संदर्भ नंबर","12-digit UTR":"12 अंकों का UTR",
 "The UTR is available in your UPI app transaction history.":"UTR आपके UPI ऐप के लेन-देन इतिहास में मिलेगा।",
@@ -7112,7 +7348,6 @@ var D={
 "Verified & packing":"सत्यापित और पैकिंग","Dispatched":"भेजा गया","On the way":"रास्ते में","Delivered":"पहुँच गया","Package arrived":"पैकेज पहुँच गया",
 "Placed":"प्राप्त","Payment verified":"भुगतान सत्यापित","Cancelled":"रद्द","Copy":"कॉपी करें","Download Invoice":"बिल डाउनलोड करें",
 "Invoice / Bill":"बिल","✕ Cancel Order":"✕ ऑर्डर रद्द करें","Cancel Order":"ऑर्डर रद्द करें",
-"Orders can be cancelled only within 2 hours of placing them, while still in the placed stage.":"ऑर्डर केवल देने के 2 घंटे के भीतर, प्राप्त अवस्था में रहते हुए रद्द किया जा सकता है।",
 "Help with this order on WhatsApp":"WhatsApp पर इस ऑर्डर की सहायता","Request an address change on WhatsApp":"WhatsApp पर पता बदलने का अनुरोध करें",
 "Address changes can only be requested before dispatch and are not promised.":"पता बदलने का अनुरोध केवल भेजे जाने से पहले किया जा सकता है और इसका वादा नहीं किया जाता।",
 "Report a broken or wrong item":"टूटा या गलत सामान बताएँ",
@@ -7127,7 +7362,7 @@ var D={
 "Choose a design in the Marble collection, add it to your cart and go to checkout. You will create your Nai Kala ID or log in, then complete three steps: Information, Delivery Address and Payment. Please check your name, phone number, delivery address and items carefully before paying.":"मार्बल संग्रह में डिज़ाइन चुनें, उसे कार्ट में डालें और चेकआउट पर जाएँ। आप अपनी नई कला ID बनाएँगे या लॉग इन करेंगे, फिर तीन चरण पूरे करेंगे: जानकारी, डिलीवरी पता और भुगतान। भुगतान से पहले अपना नाम, फ़ोन नंबर, डिलीवरी पता और सामान ध्यान से जाँच लें।",
 "Payment is manual — by UPI, in your own payment app. The payment window shows the exact amount and the options currently available. After paying, upload the payment screenshot and enter the 12-digit UTR; both are required, and the order cannot be submitted without them.":"भुगतान मैनुअल है — UPI द्वारा, आपके अपने भुगतान ऐप में। भुगतान विंडो ठीक राशि और अभी उपलब्ध विकल्प दिखाती है। भुगतान के बाद स्क्रीनशॉट अपलोड करें और 12 अंकों का UTR लिखें; दोनों आवश्यक हैं और इनके बिना ऑर्डर नहीं भेजा जा सकता।",
 "Every payment is verified manually: your order is confirmed only after the amount and UTR are matched in the receiving account. Until then the order shows verification pending. Please do not pay again while verification is pending. Cash on Delivery is currently unavailable.":"हर भुगतान की मैनुअल जाँच होती है: प्राप्तकर्ता खाते में राशि और UTR मिल जाने के बाद ही आपका ऑर्डर सुनिश्चित होता है। तब तक ऑर्डर सत्यापन लंबित दिखता है। सत्यापन लंबित रहते दोबारा भुगतान न करें। कैश ऑन डिलीवरी अभी उपलब्ध नहीं है।",
-"You can cancel within 2 hours of placing an order, while it is still in the placed stage. Once the order is confirmed or dispatched, it can no longer be cancelled. Use the Cancel button on your order, or message us on WhatsApp.":"आप ऑर्डर देने के 2 घंटे के भीतर, प्राप्त अवस्था में रहते हुए उसे रद्द कर सकते हैं। ऑर्डर सुनिश्चित या भेजा जा चुका हो तो रद्द नहीं होगा। अपने ऑर्डर पर रद्द बटन का उपयोग करें या WhatsApp पर संदेश भेजें।",
+"You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply.":"आप अपना ऑर्डर भेजे जाने से पहले कभी भी रद्द कर सकते हैं, भुगतान सत्यापित होने के बाद भी। अपने ऑर्डर पर ऑर्डर रद्द करें बटन का उपयोग करें और कारण चुनें। यदि भुगतान सत्यापित हो चुका था, तो पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी; रिफंड स्वचालित या तुरंत नहीं हैं। यदि सत्यापन अभी लंबित है और भुगतान प्राप्त हुआ पाया जाता है, तो पूरी राशि मैनुअल रूप से वापस की जाएगी। कैश ऑन डिलीवरी ऑर्डर के लिए डिलीवरी से पहले कोई भुगतान नहीं लिया जाता। ऑर्डर भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।",
 "Please record a video while opening/unboxing your parcel. The opening video is required for a broken product: if the product is fully broken as shown while opening, it will be changed/replaced. Minor or slight damage will not be changed. For a wrong item, tell us within 48 hours of delivery with your Order ID and photos; we will arrange a replacement or a full refund, as you prefer. Because our products are handmade and fragile, returns only for a change of mind cannot be accepted. Approved refunds go back to the same UPI ID or bank account you paid from, within 5–7 business days. Full details are in our":"कृपया अपना पार्सल खोलते/अनबॉक्स करते समय वीडियो रिकॉर्ड करें। टूटे उत्पाद के लिए खोलने का वीडियो आवश्यक है: यदि खोलते समय दिखे कि उत्पाद पूरी तरह टूटा है, तो उसे बदल दिया जाएगा। मामूली या हल्की क्षति पर बदलाव नहीं होगा। गलत सामान के लिए डिलीवरी के 48 घंटों के भीतर अपनी Order ID और फोटो के साथ बताएँ; आपकी पसंद के अनुसार बदलाव या पूरा रिफंड किया जाएगा। हमारे उत्पाद हस्तनिर्मित और नाज़ुक हैं, इसलिए केवल मन बदलने पर रिटर्न स्वीकार नहीं किया जा सकता। स्वीकृत रिफंड 5–7 कार्य दिवसों के भीतर उसी UPI ID या बैंक खाते में जाता है जिससे आपने भुगतान किया था। पूरा विवरण हमारी",
 "Every item is handmade from white marble, so natural variations in veining, colour, size and finish are normal and make each piece unique. Marble is fragile, so please handle your items with care and check your package when it arrives.":"हर सामान सफेद संगमरमर से हाथ से बना है, इसलिए नसों, रंग, आकार और फिनिश में प्राकृतिक अंतर सामान्य है और हर पीस को अलग बनाता है। संगमरमर नाज़ुक होता है, इसलिए सामान सावधानी से संभालें और पैकेज आने पर जाँच लें।",
 "Your Privacy Preferences":"आपके गोपनीयता विकल्प","Accept":"स्वीकार करें","Decline":"अस्वीकार करें","Close cookie notice":"कुकी सूचना बंद करें",
@@ -7399,10 +7634,10 @@ if(window.nkAmzCartRecHTML)window.nkAmzCartRecHTML=function(){
 
 /* ---------- Dedicated Track Order: {ok,id,stage,cancelledBy} only ---------- */
 var STAGES=[
- ["placed","Order received","ऑर्डर मिल गया","Your order has been received. If payment proof was submitted, it stays verification pending until Nai Kala checks the amount and UTR. Please do not pay again.","आपका ऑर्डर मिल गया है। यदि भुगतान प्रमाण भेजा गया था, तो राशि और UTR की जाँच तक वह सत्यापन लंबित रहेगा। कृपया दोबारा भुगतान न करें।"],
- ["confirmed","Payment verified","भुगतान सत्यापित","Payment has been verified by Nai Kala. The next update here will be dispatch.","नई कला द्वारा भुगतान सत्यापित हो गया है। यहाँ अगला अपडेट भेजे जाने का होगा।"],
- ["dispatched","Dispatched","भेजा गया","Your order has been dispatched. No delivery date is promised here.","आपका ऑर्डर भेज दिया गया है। यहाँ डिलीवरी की तारीख़ का वादा नहीं किया जाता।"],
- ["delivered","Delivered","पहुँच गया","Your order is marked delivered. Please record an opening/unboxing video before opening the parcel.","आपका ऑर्डर पहुँचा हुआ दर्ज है। कृपया पार्सल खोलने से पहले खोलने/अनबॉक्सिंग का वीडियो रिकॉर्ड करें।"]
+ ["placed","Order received","ऑर्डर मिल गया","Your order has been received. If payment proof was submitted, it stays verification pending until Nai Kala checks the amount and UTR. Please do not pay again. You can cancel this order from your account at any time before it is dispatched.","आपका ऑर्डर मिल गया है। यदि भुगतान प्रमाण भेजा गया था, तो राशि और UTR की जाँच तक वह सत्यापन लंबित रहेगा। कृपया दोबारा भुगतान न करें। आप इस ऑर्डर को भेजे जाने से पहले कभी भी अपने खाते से रद्द कर सकते हैं।"],
+ ["confirmed","Payment verified","भुगतान सत्यापित","Payment has been verified by Nai Kala. The next update here will be dispatch. You can still cancel this order from your account before it is dispatched, with a full refund sent manually by Nai Kala.","नई कला द्वारा भुगतान सत्यापित हो गया है। यहाँ अगला अपडेट भेजे जाने का होगा। आप इस ऑर्डर को भेजे जाने से पहले अपने खाते से अब भी रद्द कर सकते हैं; पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी।"],
+ ["dispatched","Dispatched","भेजा गया","Your order has been dispatched. No delivery date is promised here. Cancellation and cancellation refunds are not available after dispatch; the broken-product and wrong-item policies still apply.","आपका ऑर्डर भेज दिया गया है। यहाँ डिलीवरी की तारीख़ का वादा नहीं किया जाता। भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं; टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।"],
+ ["delivered","Delivered","पहुँच गया","Your order is marked delivered. Please record an opening/unboxing video before opening the parcel. Cancellation and cancellation refunds are not available after dispatch; the broken-product and wrong-item policies still apply.","आपका ऑर्डर पहुँचा हुआ दर्ज है। कृपया पार्सल खोलने से पहले खोलने/अनबॉक्सिंग का वीडियो रिकॉर्ड करें। भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं; टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।"]
 ];
 window.nkTrackView=function(keep){
   var old=keep&&document.getElementById("nkTrackId")?document.getElementById("nkTrackId").value:"";
@@ -7457,8 +7692,8 @@ window.nkTrackSubmit=function(){
      var stage=String(j.stage),safeId=String(j.id||id);
      if(stage==="cancelled"){
        show("<b>"+esc(safeId)+" · "+t("Cancelled","रद्द")+"</b><p>"+
-         t("This order is cancelled. If payment was made, Nai Kala will check it before any refund.",
-           "यह ऑर्डर रद्द है। यदि भुगतान किया गया था, तो किसी रिफंड से पहले नई कला उसकी जाँच करेगी।")+"</p>");return;
+         t("This order is cancelled. Please log in to your account to see the cancellation reason and refund status. Refunds are sent manually by Nai Kala, not automatically.",
+           "यह ऑर्डर रद्द है। रद्दीकरण का कारण और रिफंड स्थिति देखने के लिए कृपया अपने खाते में लॉगिन करें। रिफंड नई कला द्वारा मैनुअल रूप से भेजे जाते हैं, स्वचालित रूप से नहीं।")+"</p>");return;
      }
      var idx=STAGES.findIndex(function(x){return x[0]===stage});
      if(idx<0){show("<b>"+esc(safeId)+"</b><p>"+t("The stage could not be read. Please try again.","अवस्था नहीं पढ़ी जा सकी। कृपया फिर प्रयास करें।")+"</p>",true);return}
@@ -7635,6 +7870,10 @@ D["with your Order ID and photos of the item and its packaging. We will arrange 
 D["Message us on WhatsApp"]="WhatsApp पर संदेश भेजें";
 D["with your Order ID, the opening/unboxing video for a broken product or photos for a wrong item, and, where a refund applies, the UPI ID or bank details where the refund should go. We will reply as soon as we can and guide you through the next step."]="अपनी Order ID, टूटे उत्पाद के लिए खोलने/अनबॉक्सिंग का वीडियो या गलत सामान के लिए फोटो, और जहाँ रिफंड लागू हो वहाँ वह UPI ID या बैंक विवरण जहाँ रिफंड जाना है। हम जल्द से जल्द जवाब देंगे और अगला चरण बताएँगे।";
 D["Minor or slight damage will not be changed, and a broken-product claim needs the opening/unboxing video. Items that have been used or damaged by misuse cannot be returned. Marble items that break because of a fall or rough handling after delivery are also not covered."]="मामूली या हल्की क्षति पर बदलाव नहीं होगा, और टूटे उत्पाद के दावे के लिए खोलने/अनबॉक्सिंग का वीडियो चाहिए। उपयोग किया गया या गलत उपयोग से क्षतिग्रस्त सामान वापस नहीं लिया जा सकता। डिलीवरी के बाद गिरने या कठोर व्यवहार से टूटने वाला संगमरमर सामान भी शामिल नहीं है।";
+D["You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies still apply."]="आप अपना ऑर्डर भेजे जाने से पहले कभी भी रद्द कर सकते हैं, भुगतान सत्यापित होने के बाद भी। अपने ऑर्डर पर ऑर्डर रद्द करें बटन का उपयोग करें और कारण चुनें। यदि भुगतान सत्यापित हो चुका था, तो पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी; रिफंड स्वचालित या तुरंत नहीं हैं। यदि सत्यापन अभी लंबित है और भुगतान प्राप्त हुआ पाया जाता है, तो पूरी राशि मैनुअल रूप से वापस की जाएगी। कैश ऑन डिलीवरी ऑर्डर के लिए डिलीवरी से पहले कोई भुगतान नहीं लिया जाता। ऑर्डर भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।";
+D["You can cancel your order at any time before it is dispatched, including after payment has been verified. Use the Cancel Order button on your order and choose a reason. If payment was verified, the full amount will be refunded manually by Nai Kala; refunds are not automatic or instant. If verification is still pending and the payment is found to have been received, the full amount will be refunded manually. No payment is taken for Cash on Delivery orders before delivery. Once an order has been dispatched, cancellation and cancellation refunds are not available. The broken-product and wrong-item policies in our Refund & Return Policy still apply."]="आप अपना ऑर्डर भेजे जाने से पहले कभी भी रद्द कर सकते हैं, भुगतान सत्यापित होने के बाद भी। अपने ऑर्डर पर ऑर्डर रद्द करें बटन का उपयोग करें और कारण चुनें। यदि भुगतान सत्यापित हो चुका था, तो पूरी राशि नई कला द्वारा मैनुअल रूप से वापस की जाएगी; रिफंड स्वचालित या तुरंत नहीं हैं। यदि सत्यापन अभी लंबित है और भुगतान प्राप्त हुआ पाया जाता है, तो पूरी राशि मैनुअल रूप से वापस की जाएगी। कैश ऑन डिलीवरी ऑर्डर के लिए डिलीवरी से पहले कोई भुगतान नहीं लिया जाता। ऑर्डर भेजे जाने के बाद रद्द करना और रद्दीकरण रिफंड उपलब्ध नहीं हैं। हमारी रिफंड और रिटर्न नीति में टूटे उत्पाद और गलत सामान संबंधी नीतियाँ अब भी लागू हैं।";
+D["Refunds are sent manually by Nai Kala to the same UPI ID or bank account you paid from; they are not automatic or instant. Your order shows the refund status, and the refund reference once the refund has been sent. The time it takes for the money to appear in your account depends on your bank or UPI app."]="रिफंड नई कला द्वारा उसी UPI ID या बैंक खाते में मैनुअल रूप से भेजे जाते हैं जिससे आपने भुगतान किया था; ये स्वचालित या तुरंत नहीं हैं। आपके ऑर्डर पर रिफंड स्थिति दिखती है, और रिफंड भेजे जाने के बाद रिफंड संदर्भ भी। राशि आपके खाते में दिखने में लगने वाला समय आपके बैंक या UPI ऐप पर निर्भर करता है।";
+D["Amount to verify"]="सत्यापन हेतु राशि";
 D["Cancellation"]="रद्द करना";D["Change of mind"]="मन बदलना";D["How refunds are paid"]="रिफंड कैसे दिया जाता है";D["How to ask for a return or refund"]="रिटर्न या रिफंड कैसे माँगें";D["Items that cannot be returned"]="जो सामान वापस नहीं लिया जा सकता";
 D["Skip to main content"]="मुख्य सामग्री पर जाएँ";D["Menu"]="मेन्यू";D["Product"]="उत्पाद";
 document.documentElement.lang=hi()?"hi":"en";
@@ -8164,14 +8403,25 @@ nkLightbox=function(s,ci,j,idx){
 try{FC.customer=JSON.parse(localStorage.getItem("nkServerCustomer")||"null")}catch(_){}
 if(!localStorage.getItem("nkCustomerToken"))FC.customer=null;
 window.nkFCMeU=function(){return FC.customer||null};
-function storeCustomer(c,token){
+function storeCustomer(c,token,fresh){
   FC.customer=c||null;
   try{
     if(token)localStorage.setItem("nkCustomerToken",token);
     if(c)localStorage.setItem("nkServerCustomer",JSON.stringify(c));
     else{localStorage.removeItem("nkServerCustomer");localStorage.removeItem("nkCustomerToken")}
   }catch(_){}
-  if(c){try{Object.assign(cust,{name:c.name,phone:c.phone,email:c.email});nkSaveCustomer()}catch(_){}}
+  if(c){try{
+    /* The checkout profile is device-wide, so a brand-new or different
+       account must never inherit the previous address or saved addresses.
+       The same account keeps its real saved addresses. */
+    var _prevId=cust.__nkAccountId||"";
+    var _emailDiff=!!(cust.email&&c.email&&String(cust.email).toLowerCase()!==String(c.email).toLowerCase());
+    var _phoneDiff=!!(cust.phone&&c.phone&&String(cust.phone)!==String(c.phone));
+    var _other=!!fresh||(_prevId&&c.id&&_prevId!==c.id)||(!_prevId&&_emailDiff&&_phoneDiff);
+    if(_other){["address","city","district","state","pin"].forEach(function(k){delete cust[k]});cust.addresses=[];try{nkAddrSel=-1;nkGeo=null}catch(_){}}
+    if(c.id)cust.__nkAccountId=c.id;
+    Object.assign(cust,{name:c.name,phone:c.phone,email:c.email});nkSaveCustomer()
+  }catch(_){}}
 }
 function authDone(){
   FC.msg="";FC.orders=null;try{buildMenu()}catch(_){}
@@ -8231,7 +8481,7 @@ window.nkFCVerify=function(){
   api("/api/customer/signup/verify",{body:{email:FC.pendingEmail,otp:val("fc_otp")},customer:false})
   .then(function(r){
     if(!r.j.ok)return failMsg(r,t("OTP is wrong or expired","OTP गलत है या समाप्त हो गया है"));
-    storeCustomer(r.j.customer,r.j.customerToken);toast2(t("Account created","खाता बन गया"));authDone();
+    storeCustomer(r.j.customer,r.j.customerToken,true);toast2(t("Account created","खाता बन गया"));authDone();
   }).catch(function(){failMsg(null,t("Server could not be reached","सर्वर से संपर्क नहीं हो सका"))});
 };
 window.nkFCLogin=function(){
