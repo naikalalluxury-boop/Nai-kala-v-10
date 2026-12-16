@@ -161,6 +161,19 @@ const recaptchaTokenHashes = new Map(); // token hash -> expiry; raw tokens are 
 const loginChallenges = new Map(); // pendingSecret hash -> challenge
 const loginReview = new Map();     // review token hash -> pendingSecret hash
 const adminSessions = new Map();   // token hash -> {id, createdAt, lastActiveAt, expiresAt, device, client, ip}
+/* Session-store resilience (2026-12-16): a Redis hiccup at boot must never
+   look like "every login died". Until the stored sessions have really been
+   read, Admin auth answers 503 (transient), never 401, nothing is persisted
+   over the unread store, and loading retries in the background. A token
+   missing from memory triggers one fresh store read before any 401 (deploy
+   overlap: the login may have been created by the other instance).
+   Revocations keep an in-memory tombstone and revoke-all/deny keep a
+   "revoked before" instant, so a merge reload can never resurrect them. */
+const adminSessionTombstones = new Map(); // token hash -> keep-until
+let adminSessionsLoaded = false, adminSessionsDirty = false;
+let adminSessionLoadPromise = null, adminSessionLastLoadAt = 0, adminSessionReloadT = null;
+let adminSessionsRevokedBefore = 0;
+const nkSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOGIN_CHALLENGE_TTL = testMs("NK_TEST_LOGIN_TTL_MS", 10 * 60 * 1000);
 const ADMIN_LOCK_MS = 30 * 60 * 1000;
 /* Session hardening (2026-12-15): 8-hour ABSOLUTE expiry (was 12) plus a
@@ -186,34 +199,48 @@ let adminSessionPersistChain = Promise.resolve(false);
 let adminSessionTouchPersistAt = 0;
 function persistAdminSessions() {
   if (!redisOn) return Promise.resolve(false);
-  const snapshot = JSON.stringify({ v: 1, lockUntil: adminLockUntil,
+  if (!adminSessionsLoaded) { adminSessionsDirty = true; return Promise.resolve(false); } // never overwrite an unread store
+  const snapshot = JSON.stringify({ v: 1, lockUntil: adminLockUntil, revokedBefore: adminSessionsRevokedBefore,
     sessions: [...adminSessions.entries()].map(([hash, x]) => ({ hash, id: x.id, createdAt: x.createdAt,
       lastActiveAt: x.lastActiveAt, expiresAt: x.expiresAt, device: x.device, client: x.client, ip: x.ip })) });
   // Serialise writes so a slow older snapshot can never overwrite a newer
   // logout/revocation. The snapshot holds token HASHES only, never tokens.
+  // A failed write retries; if the store stays down the in-memory session
+  // keeps working and the next successful load/persist writes it through.
   adminSessionPersistChain = adminSessionPersistChain
-    .then(() => redisSet(NK_REDIS.adminSessions, snapshot))
+    .then(async () => {
+      for (let i = 0; i < 3; i++) {
+        if (i) await nkSleep(i === 1 ? 400 : 1200);
+        if (await redisSet(NK_REDIS.adminSessions, snapshot)) return true;
+      }
+      adminSessionsDirty = true;
+      console.error("admin sessions persist failed after retries (kept in memory)");
+      return false;
+    })
     .catch(() => false);
   return adminSessionPersistChain;
 }
 function restoreAdminSessions(obj) {
   if (!isPlainObject(obj) || !Array.isArray(obj.sessions)) return false;
   const n = Date.now();
+  const rb = Number(obj.revokedBefore);
+  if (Number.isFinite(rb) && rb > adminSessionsRevokedBefore) adminSessionsRevokedBefore = rb;
   const lock = Number(obj.lockUntil);
-  adminLockUntil = Number.isFinite(lock) && lock > n && lock <= n + ADMIN_LOCK_MS + 5 * 60_000 ? lock : 0;
+  if (Number.isFinite(lock) && lock > n && lock <= n + ADMIN_LOCK_MS + 5 * 60_000 && lock > adminLockUntil) adminLockUntil = lock; // merge: a reload never clears a live deny lock
   const ids = new Set();
   for (const x of obj.sessions.slice(0, 100)) {
     if (!isPlainObject(x)) continue;
     const hash = String(x.hash || ""), id = String(x.id || "");
     const client = x.client === "app" ? "app" : x.client === "web" ? "web" : "";
     const createdAt = Number(x.createdAt), lastActiveAt = Number(x.lastActiveAt), expiresAt = Number(x.expiresAt);
-    if (!/^[a-f0-9]{64}$/.test(hash) || !/^[a-f0-9]{32}$/.test(id) || !client || ids.has(id) || adminSessions.has(hash)) continue;
+    if (!/^[a-f0-9]{64}$/.test(hash) || !/^[a-f0-9]{32}$/.test(id) || !client || ids.has(id) || adminSessions.has(hash) || adminSessionTombstones.has(hash)) continue;
     if (![createdAt, lastActiveAt, expiresAt].every(Number.isFinite)) continue;
     if (createdAt <= 0 || createdAt > n + 60_000 || expiresAt <= createdAt ||
         expiresAt - createdAt > adminSessionDuration(client) + 60_000 ||
         lastActiveAt < createdAt || lastActiveAt > expiresAt) continue;
     const session = { id, createdAt, lastActiveAt, expiresAt, client,
       device: String(x.device || "").slice(0, 80), ip: String(x.ip || "").slice(0, 60) };
+    if (createdAt <= adminSessionsRevokedBefore) continue; // deny / revoke-all stays revoked
     if (sessionExpired(session, n)) continue;
     adminSessions.set(hash, session); ids.add(id);
   }
@@ -228,6 +255,7 @@ function pruneAuth() {
   for (const [k, v] of recaptchaTokenHashes) if (v < n) recaptchaTokenHashes.delete(k);
   for (const [k, v] of loginChallenges) if (v.expiresAt < n) { loginChallenges.delete(k); if (v.reviewHash) loginReview.delete(v.reviewHash); }
   for (const [k, v] of [...adminSessions]) if (sessionExpired(v, n)) removeAdminSession(k);
+  for (const [k, v] of adminSessionTombstones) if (v < n) adminSessionTombstones.delete(k);
   pruneStepup(n);
 }
 setInterval(pruneAuth, 60_000).unref();
@@ -353,6 +381,7 @@ async function noteAdminOtpFailure(ip, device, client) {
 
 /* ----- sessions (saved logins) ----- */
 async function createAdminSession(ch) {
+  await loadAdminSessionsFromRedis(2); // merge the other instance's logins first; a failure keeps this one in memory only
   const tok = crypto.randomBytes(32).toString("hex"), n = Date.now();
   const session = { id: crypto.randomBytes(16).toString("hex"), createdAt: n, lastActiveAt: n,
     expiresAt: n + adminSessionDuration(ch.client), device: ch.device, client: ch.client, ip: ch.ip };
@@ -366,6 +395,7 @@ function sessionExpired(s, n) {
 function removeAdminSession(hash, persist = true) {
   const s = adminSessions.get(hash);
   adminSessions.delete(hash);
+  if (s) adminSessionTombstones.set(hash, Date.now() + 8 * 24 * 60 * 60 * 1000); // a reload must not resurrect it
   if (s) {
     purgeStepupForSession(s.id); // step-up codes/tokens die with their session
     if (persist) persistAdminSessions();
@@ -405,6 +435,7 @@ async function adminActivityApi(req) {
   return { status: 200, body: { ok: true, ...sessionTimes(a.session) } };
 }
 async function adminLogoutApi(req) {
+  await loadAdminSessionsFromRedis(1);
   const a = adminSession(req, true); if (!a) return admin401();
   const actor = sessionActor(a.session, req);
   removeAdminSession(a.hash, false);
@@ -421,6 +452,7 @@ function listSessionsApi(req) {
   return { status: 200, body: { ok: true, count: sessions.length, sessions } };
 }
 async function revokeSessionApi(req, body) {
+  await loadAdminSessionsFromRedis(1);
   const a = adminSession(req, true); if (!a) return admin401();
   const id = typeof body.id === "string" ? body.id : "";
   for (const [hash, s] of adminSessions) if (s.id === id) {
@@ -432,6 +464,7 @@ async function revokeSessionApi(req, body) {
   return { status: 404, body: { ok: false, error: "Ye login nahi mila" } };
 }
 async function revokeOthersApi(req) {
+  await loadAdminSessionsFromRedis(1);
   const a = adminSession(req, true); if (!a) return admin401();
   let removed = 0;
   for (const hash of [...adminSessions.keys()]) if (hash !== a.hash) { removeAdminSession(hash, false); removed++; }
@@ -440,9 +473,11 @@ async function revokeOthersApi(req) {
   return { status: 200, body: { ok: true, count: adminSessions.size } };
 }
 async function revokeAllApi(req, body) {
+  await loadAdminSessionsFromRedis(1);
   const a = adminSession(req, true); if (!a) return admin401();
   if (!consumeStepupToken(a.session, "revoke-all", body && body.stepupToken)) return stepup403("revoke-all");
   const actor = sessionActor(a.session, req), removed = adminSessions.size;
+  adminSessionsRevokedBefore = Date.now();
   for (const hash of [...adminSessions.keys()]) removeAdminSession(hash, false);
   await persistAdminSessions();
   const summary = "Saare saved Admin login revoke kiye (" + removed + ")";
@@ -525,6 +560,8 @@ async function loginReviewApi(body) {
   }
   // DENY: cancel every pending login + Admin OTP, revoke ALL saved sessions,
   // and lock new Admin OTP request/verify for 30 minutes.
+  await loadAdminSessionsFromRedis(1);
+  adminSessionsRevokedBefore = Date.now();
   for (const ch of loginChallenges.values()) { ch.status = "denied"; ch.reviewHash = ""; }
   loginReview.clear();
   for (const hash of [...adminSessions.keys()]) removeAdminSession(hash, false); // sessions + their step-up codes/tokens
@@ -580,8 +617,8 @@ const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").trim();
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const redisOn = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
 const NK_REDIS = { settings: "nk:settings", orders: "nk:orders", credits: "nk:credits", audit: "nk:audit", mediaIndex: "nk:media-index", reviews: "nk:reviews", customers: "nk:customers", sales: "nk:sales", adminSessions: "nk:admin-sessions" };
-async function redisCmd(cmd, args, timeoutMs) {
-  if (!redisOn) return null;
+async function redisCmdEx(cmd, args, timeoutMs) {
+  if (!redisOn) return { ok: false, result: null };
   try {
     const r = await fetch(UPSTASH_URL, {
       method: "POST",
@@ -589,20 +626,79 @@ async function redisCmd(cmd, args, timeoutMs) {
       body: JSON.stringify([cmd].concat(args)),
       signal: AbortSignal.timeout(timeoutMs || 3000),
     });
-    if (!r.ok) { console.error("redis " + cmd + " failed: HTTP " + r.status); return null; }
+    if (!r.ok) { console.error("redis " + cmd + " failed: HTTP " + r.status); return { ok: false, result: null }; }
     const j = await r.json();
-    if (j && j.error) { console.error("redis " + cmd + " error:", String(j.error).slice(0, 200)); return null; }
-    return (j && "result" in j) ? j.result : null;
-  } catch (e) { console.error("redis " + cmd + " failed:", e.message); return null; }
+    if (j && j.error) { console.error("redis " + cmd + " error:", String(j.error).slice(0, 200)); return { ok: false, result: null }; }
+    return { ok: true, result: (j && "result" in j) ? j.result : null };
+  } catch (e) { console.error("redis " + cmd + " failed:", e.message); return { ok: false, result: null }; }
 }
+async function redisCmd(cmd, args, timeoutMs) { return (await redisCmdEx(cmd, args, timeoutMs)).result; }
 async function redisGet(key) { return redisCmd("GET", [key], 3000); }
 async function redisSet(key, value) {
   const ok = await redisCmd("SET", [key, value], 10000);
   return ok === "OK";
 }
+/* Read the stored Admin sessions and MERGE them into memory (tombstones and
+   the revoked-before instant keep revocations dead; sessions this instance
+   created while the store was down survive and are written through after).
+   Returns true only when the store really answered — an absent key is a
+   real empty store, an unreachable store is not. */
+async function loadAdminSessionsFromRedis(attempts) {
+  if (!redisOn) { adminSessionsLoaded = true; return true; } // local / no-Redis mode: memory is the store
+  if (adminSessionLoadPromise) return adminSessionLoadPromise;
+  const run = (async () => {
+    for (let i = 0; i < (attempts || 1); i++) {
+      if (i) await nkSleep(i === 1 ? 500 : 1500);
+      const r = await redisCmdEx("GET", [NK_REDIS.adminSessions], 9000);
+      adminSessionLastLoadAt = Date.now();
+      if (!r.ok) continue;
+      if (r.result != null) {
+        if (typeof r.result !== "string") continue;
+        try { if (!restoreAdminSessions(JSON.parse(r.result))) continue; } catch (_) { continue; }
+      }
+      adminSessionsLoaded = true;
+      if (adminSessionsDirty) { adminSessionsDirty = false; persistAdminSessions(); }
+      return true;
+    }
+    return false;
+  })();
+  adminSessionLoadPromise = run.finally(() => { adminSessionLoadPromise = null; });
+  return adminSessionLoadPromise;
+}
+function scheduleAdminSessionReload() {
+  if (adminSessionReloadT || adminSessionsLoaded || !redisOn) return;
+  adminSessionReloadT = setTimeout(async () => {
+    adminSessionReloadT = null;
+    if (!(await loadAdminSessionsFromRedis(2))) scheduleAdminSessionReload();
+  }, 15000);
+  if (adminSessionReloadT.unref) adminSessionReloadT.unref();
+}
+const ADMIN_PROTECTED_EXTRA = ["/api/orders", "/api/invoice", "/api/credits/list", "/api/order/stage",
+  "/api/order/cancel", "/api/order/refund-sent", "/api/order/delete", "/api/credits/gift-given"];
+const isAdminProtected = (p) => (p.startsWith("/api/admin/") && p !== "/api/admin/recaptcha-config" &&
+  !p.startsWith("/api/admin/login/")) || ADMIN_PROTECTED_EXTRA.includes(p);
+/* Before any Admin 401 decision: a token this instance does not know gets
+   one fresh store read (coalesced, at most about twice a second), and an
+   unreadable store answers 503 so the app keeps its saved login and retries
+   instead of demanding a fresh OTP. No token, a known token and a revoked
+   token fall through to the normal handlers unchanged. */
+async function adminSessionGate(req, pathname) {
+  if (!redisOn || !isAdminProtected(pathname)) return null;
+  const tok = String(req.headers["x-admin-token"] || "");
+  if (!tok || tok.length > 200) return null;
+  const hash = sha256Hex(tok);
+  if (adminSessions.has(hash) || adminSessionTombstones.has(hash)) return null;
+  const wait = 500 - (Date.now() - adminSessionLastLoadAt);
+  if (adminSessionLastLoadAt && wait > 0) await nkSleep(wait);
+  if (!(await loadAdminSessionsFromRedis(2))) {
+    scheduleAdminSessionReload();
+    return { status: 503, body: { ok: false, error: "Server jaag raha hai — login saved hai, thodi der mein dobara try karein." } };
+  }
+  return null;
+}
 async function loadFromRedis() {
-  if (!redisOn) return false;
-  const [s, o, c, au, mi, rv, cu, sa, as] = await Promise.all([redisGet(NK_REDIS.settings), redisGet(NK_REDIS.orders), redisGet(NK_REDIS.credits), redisGet(NK_REDIS.audit), redisGet(NK_REDIS.mediaIndex), redisGet(NK_REDIS.reviews), redisGet(NK_REDIS.customers), redisGet(NK_REDIS.sales), redisGet(NK_REDIS.adminSessions)]);
+  if (!redisOn) { adminSessionsLoaded = true; return false; }
+  const [s, o, c, au, mi, rv, cu, sa] = await Promise.all([redisGet(NK_REDIS.settings), redisGet(NK_REDIS.orders), redisGet(NK_REDIS.credits), redisGet(NK_REDIS.audit), redisGet(NK_REDIS.mediaIndex), redisGet(NK_REDIS.reviews), redisGet(NK_REDIS.customers), redisGet(NK_REDIS.sales)]);
   let loaded = false;
   if (typeof s === "string") { try { const obj = JSON.parse(s); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") { serverSettings = obj; loaded = true; } } catch (_) {} }
   if (typeof o === "string") { try { const arr = JSON.parse(o); if (Array.isArray(arr)) { serverOrders = arr; loaded = true; } } catch (_) {} }
@@ -612,7 +708,10 @@ async function loadFromRedis() {
   if (typeof rv === "string") { try { const arr = JSON.parse(rv); if (Array.isArray(arr)) { serverReviews = arr.map(cleanReview).filter(Boolean).slice(0, REVIEWS_CAP); loaded = true; } } catch (_) {} }
   if (typeof cu === "string") { try { const arr = JSON.parse(cu); if (Array.isArray(arr)) { serverCustomers = cleanCustomers(arr); loaded = true; } } catch (_) {} }
   if (typeof sa === "string") { try { const arr = JSON.parse(sa); if (Array.isArray(arr)) { serverSales = cleanStoredSales(arr); loaded = true; } } catch (_) {} } // after settings, so section ids are known
-  if (typeof as === "string") { try { if (restoreAdminSessions(JSON.parse(as))) { loaded = true; await persistAdminSessions(); } } catch (_) {} } // drop expired/invalid stored sessions
+  /* Sessions get their own longer, retried read: a slow/failed GET here
+     used to start the server empty and 401 every valid saved login. */
+  if (await loadAdminSessionsFromRedis(3)) { loaded = true; await persistAdminSessions(); } // drop expired/invalid stored sessions
+  else { console.error("redis: admin sessions could not be read at boot — Admin auth answers 503 and retries, saved logins are NOT discarded"); scheduleAdminSessionReload(); }
   if (loaded) console.log("redis: settings/orders/credits loaded from Upstash (durable store)");
   else console.log("redis: Upstash empty or unreachable — using file/memory state (will seed on next save)");
   return loaded;
@@ -3420,6 +3519,8 @@ http.createServer(async (req, res) => {
       if (req.method === "GET" && url.pathname === "/api/health") return sendJson(res, { status: 200, body: { ok: true } });
       if (req.method === "GET" && url.pathname === "/api/admin/recaptcha-config") return sendJson(res, recaptchaConfigApi(req));
       if (req.method === "GET" && url.pathname === "/api/admin/login/review") { const p = loginReviewPage(url); res.writeHead(p.status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return res.end(p.html); }
+      const sessionGate = await adminSessionGate(req, url.pathname);
+      if (sessionGate) return sendJson(res, sessionGate);
       if (req.method === "GET" && url.pathname === "/api/admin/me") return sendJson(res, adminMeApi(req));
       if (req.method === "GET" && url.pathname === "/api/admin/sessions") return sendJson(res, listSessionsApi(req));
       if (req.method === "GET" && url.pathname === "/api/admin/audit") return sendJson(res, auditListApi(req));
