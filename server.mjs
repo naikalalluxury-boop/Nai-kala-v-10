@@ -984,7 +984,7 @@ function storeOrder(o, linkedCustomer) {
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = isPlainObject(o.customer) ? o.customer : {};
   const saleSnap = orderSaleSnapshot(o); // checked, never blocking (see sale campaigns)
-  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => ({ k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))), price: Number(x.price) || 0, saleId: saleSnap.lineSaleIds[i] || "" })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), state: cleanStr(c.state, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
+  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => ({ k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120), variant: cleanStr(x.variant, 80), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))), price: Number(x.price) || 0, saleId: saleSnap.lineSaleIds[i] || "" })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), state: cleanStr(c.state, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
   // Cancel/refund state is server-owned; client values are never copied.
   Object.assign(rec, { cancelledBy: "", cancelReasonCode: "", cancelReason: "", cancelNote: "", cancelledAt: "", stageBeforeCancel: "", refundStatus: "", refundAmount: 0, refundReference: "", refundSentAt: "" });
   // Account link is server-set from a valid customer session only. A
@@ -1396,18 +1396,22 @@ function makeInvoicePDF(o) {
         });
         return y + 22;
       }
+      function tableRowHeight(it) {
+        doc.font("Helvetica").fontSize(10.5);
+        return Math.max(20, Math.ceil(doc.heightOfString(String(it.name || "Item"), { width: 226 })) + 10);
+      }
       function tableRow(y, i, it, alt) {
-        if (alt) doc.rect(LX, y, 507, 20).fill(CREAM2);
+        const rh = tableRowHeight(it); // full item name wraps: size/design at the end is never cut
+        if (alt) doc.rect(LX, y, 507, rh).fill(CREAM2);
         doc.fillColor(TEAL).font("Helvetica").fontSize(10.5);
         const nm = String(it.name || "Item");
-        const disp = nm.length > 42 ? nm.slice(0, 41) + "…" : nm;
         doc.text(String(i + 1), COLS[0].x + 6, y + 5, { width: 22 });
-        doc.text(disp, COLS[1].x + 6, y + 5, { width: 226 });
+        doc.text(nm, COLS[1].x + 6, y + 5, { width: 226 });
         doc.text(String(it.qty || 1), COLS[2].x, y + 5, { width: 54, align: "right" });
         doc.text(rs(it.price), COLS[3].x, y + 5, { width: 81, align: "right" });
         doc.text(rs((Number(it.price) || 0) * (Number(it.qty) || 1)), COLS[4].x, y + 5, { width: 94, align: "right" });
-        doc.strokeColor("#e6d9b5").lineWidth(0.5).moveTo(LX, y + 20).lineTo(RX, y + 20).stroke();
-        return y + 20;
+        doc.strokeColor("#e6d9b5").lineWidth(0.5).moveTo(LX, y + rh).lineTo(RX, y + rh).stroke();
+        return y + rh;
       }
       function totalsBlock(y) {
         const rows = [["Subtotal", rs(sub)]];
@@ -1463,7 +1467,7 @@ function makeInvoicePDF(o) {
 
       let y = tableHead(270);
       items.forEach((it, i) => {
-        if (y + 20 > 640) { doc.addPage(); frame(false); y = tableHead(96); }
+        if (y + tableRowHeight(it) > 640) { doc.addPage(); frame(false); y = tableHead(96); }
         y = tableRow(y, i, it, i % 2 === 1);
       });
       if (y > 600) { doc.addPage(); frame(false); y = 96; }
@@ -1561,6 +1565,7 @@ function validateOrder(o) {
     if (!isPlainObject(x)) return bad("Order items galat hain");
     if (typeof x.name !== "string" || !x.name.trim() || x.name.length > 200) return bad("Order items galat hain");
     if (x.k !== undefined && (typeof x.k !== "string" || x.k.length > 80)) return bad("Order items galat hain");
+    if (x.variant !== undefined && (typeof x.variant !== "string" || x.variant.length > 80)) return bad("Order items galat hain");
     const q = num(x.qty), pr = num(x.price);
     if (!Number.isInteger(q) || q < 1 || q > 999 || !Number.isFinite(pr) || pr < 0 || pr > 10000000) return bad("Order items galat hain");
     lineSum += pr * q;
