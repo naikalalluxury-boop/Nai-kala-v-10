@@ -148,10 +148,11 @@ async function sendMail(to, subject, text, toAdmin = false, html = "", attachmen
 /* ---------- OTP + Google reCAPTCHA + email approval + sessions ----------
    Admin entry is three server-verified steps: (1) Google reCAPTCHA v2,
    (2) email OTP, (3) a separate approve/deny email link. A correct OTP
-   alone NEVER returns an Admin token. Sessions/challenges live in memory
-   only: a Render restart logs everyone out and cancels pending logins, so
-   the saved-login count is always truthful for this running server.
-   Raw tokens/secrets/codes are never stored — hashes only. */
+   alone NEVER returns an Admin token. Pending challenges live in memory
+   only (a restart cancels them); saved Admin sessions and a deny lock are
+   written to the existing durable Upstash store when it is configured, so
+   the owner's app login can survive a Render restart. Raw tokens/secrets/
+   codes are never stored — token hashes only. */
 const sha = (s, salt = "") => crypto.createHash("sha256").update(salt + ":" + s).digest();
 const mask = (e) => e.replace(/^(.).*(@.*)$/, "$1•••••$2");
 const otps = new Map();          // "kind:email" -> {hash, salt, expires, tries}
@@ -175,6 +176,50 @@ const ADMIN_LOCK_MS = 30 * 60 * 1000;
    honoured ONLY with NK_DEV_MAIL=1 (see testMs); production ignores them. */
 const ADMIN_SESSION_MS = testMs("NK_TEST_SESSION_MS", 8 * 60 * 60 * 1000);
 const ADMIN_IDLE_MS = testMs("NK_TEST_IDLE_MS", 30 * 60 * 1000);
+/* Owner request (2026-12-16): ONLY the Admin app gets 7 days and no idle
+   lock. Web Admin is unchanged (30-minute idle, 8-hour absolute). The full
+   Google reCAPTCHA + OTP + email Approve gate and step-up OTPs are unchanged;
+   a longer app session is not a login bypass. */
+const ADMIN_APP_SESSION_MS = testMs("NK_TEST_APP_SESSION_MS", 7 * 24 * 60 * 60 * 1000);
+const adminSessionDuration = (client) => client === "app" ? ADMIN_APP_SESSION_MS : ADMIN_SESSION_MS;
+let adminSessionPersistChain = Promise.resolve(false);
+let adminSessionTouchPersistAt = 0;
+function persistAdminSessions() {
+  if (!redisOn) return Promise.resolve(false);
+  const snapshot = JSON.stringify({ v: 1, lockUntil: adminLockUntil,
+    sessions: [...adminSessions.entries()].map(([hash, x]) => ({ hash, id: x.id, createdAt: x.createdAt,
+      lastActiveAt: x.lastActiveAt, expiresAt: x.expiresAt, device: x.device, client: x.client, ip: x.ip })) });
+  // Serialise writes so a slow older snapshot can never overwrite a newer
+  // logout/revocation. The snapshot holds token HASHES only, never tokens.
+  adminSessionPersistChain = adminSessionPersistChain
+    .then(() => redisSet(NK_REDIS.adminSessions, snapshot))
+    .catch(() => false);
+  return adminSessionPersistChain;
+}
+function restoreAdminSessions(obj) {
+  if (!isPlainObject(obj) || !Array.isArray(obj.sessions)) return false;
+  const n = Date.now();
+  const lock = Number(obj.lockUntil);
+  adminLockUntil = Number.isFinite(lock) && lock > n && lock <= n + ADMIN_LOCK_MS + 5 * 60_000 ? lock : 0;
+  const ids = new Set();
+  for (const x of obj.sessions.slice(0, 100)) {
+    if (!isPlainObject(x)) continue;
+    const hash = String(x.hash || ""), id = String(x.id || "");
+    const client = x.client === "app" ? "app" : x.client === "web" ? "web" : "";
+    const createdAt = Number(x.createdAt), lastActiveAt = Number(x.lastActiveAt), expiresAt = Number(x.expiresAt);
+    if (!/^[a-f0-9]{64}$/.test(hash) || !/^[a-f0-9]{32}$/.test(id) || !client || ids.has(id) || adminSessions.has(hash)) continue;
+    if (![createdAt, lastActiveAt, expiresAt].every(Number.isFinite)) continue;
+    if (createdAt <= 0 || createdAt > n + 60_000 || expiresAt <= createdAt ||
+        expiresAt - createdAt > adminSessionDuration(client) + 60_000 ||
+        lastActiveAt < createdAt || lastActiveAt > expiresAt) continue;
+    const session = { id, createdAt, lastActiveAt, expiresAt, client,
+      device: String(x.device || "").slice(0, 80), ip: String(x.ip || "").slice(0, 60) };
+    if (sessionExpired(session, n)) continue;
+    adminSessions.set(hash, session); ids.add(id);
+  }
+  return true;
+}
+
 let adminLockUntil = 0; // set by an email DENY; no unlock back door, it simply expires
 let adminOtpSentAt = [], adminOtpFailures = [], adminAlertAt = 0;
 function pruneAuth() {
@@ -288,7 +333,10 @@ async function requestOtp(body, ip) {
     return { status: 502, body: { ok: false, error: "Email nahi bheja ja saka — baad mein dobara koshish karein." } };
   }
   otpState.set(key, { lastSent: now });
-  if (kind === "admin") { adminOtpSentAt.push(now); return { status: 200, body: { ok: true, expiresInSec: OTP_TTL / 1000 } }; } // admin: no sentTo, address never echoed
+  if (kind === "admin") {
+    adminOtpSentAt.push(now);
+    return { status: 200, body: { ok: true, expiresInSec: OTP_TTL / 1000 } };
+  } // admin: no sentTo, address never echoed
   return { status: 200, body: { ok: true, sentTo: mask(email), expiresInSec: OTP_TTL / 1000 } };
 }
 
@@ -304,16 +352,24 @@ async function noteAdminOtpFailure(ip, device, client) {
 }
 
 /* ----- sessions (saved logins) ----- */
-function createAdminSession(ch) {
+async function createAdminSession(ch) {
   const tok = crypto.randomBytes(32).toString("hex"), n = Date.now();
-  adminSessions.set(sha256Hex(tok), { id: crypto.randomBytes(16).toString("hex"), createdAt: n, lastActiveAt: n, expiresAt: n + ADMIN_SESSION_MS, device: ch.device, client: ch.client, ip: ch.ip });
-  return tok;
+  const session = { id: crypto.randomBytes(16).toString("hex"), createdAt: n, lastActiveAt: n,
+    expiresAt: n + adminSessionDuration(ch.client), device: ch.device, client: ch.client, ip: ch.ip };
+  adminSessions.set(sha256Hex(tok), session);
+  await persistAdminSessions();
+  return { tok, session };
 }
-function sessionExpired(s, n) { return n >= s.expiresAt || n >= s.lastActiveAt + ADMIN_IDLE_MS; } // absolute OR idle
-function removeAdminSession(hash) {
+function sessionExpired(s, n) {
+  return n >= s.expiresAt || (s.client !== "app" && n >= s.lastActiveAt + ADMIN_IDLE_MS);
+} // app: absolute only; web: absolute OR idle
+function removeAdminSession(hash, persist = true) {
   const s = adminSessions.get(hash);
   adminSessions.delete(hash);
-  if (s) purgeStepupForSession(s.id); // step-up codes/tokens die with their session
+  if (s) {
+    purgeStepupForSession(s.id); // step-up codes/tokens die with their session
+    if (persist) persistAdminSessions();
+  }
   return s || null;
 }
 // touch=true ONLY for mutating Admin endpoints and /api/admin/activity.
@@ -325,26 +381,34 @@ function adminSession(req, touch) {
   const hash = sha256Hex(tok), s = adminSessions.get(hash), n = Date.now();
   if (!s) return null;
   if (sessionExpired(s, n)) { removeAdminSession(hash); return null; } // expired = deleted, 401
-  if (touch) s.lastActiveAt = n;
+  if (touch) {
+    s.lastActiveAt = n;
+    if (n - adminSessionTouchPersistAt >= 60_000) { adminSessionTouchPersistAt = n; persistAdminSessions(); }
+  }
   return { hash, session: s };
 }
 function requireAdmin(req) { return !!adminSession(req); }
 const admin401 = () => ({ status: 401, body: { ok: false, error: "Admin login dobara karein" } });
-function sessionTimes(s) { return { expiresAt: s.expiresAt, idleExpiresAt: Math.min(s.expiresAt, s.lastActiveAt + ADMIN_IDLE_MS), lastActiveAt: s.lastActiveAt }; }
+function sessionTimes(s) { return { expiresAt: s.expiresAt,
+  idleExpiresAt: s.client === "app" ? s.expiresAt : Math.min(s.expiresAt, s.lastActiveAt + ADMIN_IDLE_MS),
+  lastActiveAt: s.lastActiveAt, client: s.client }; }
 function adminMeApi(req) { const a = adminSession(req); return a ? { status: 200, body: { ok: true, ...sessionTimes(a.session) } } : admin401(); }
 const activityHits = new Map();
-function adminActivityApi(req) {
+async function adminActivityApi(req) {
   // Real user interaction only (the client throttles this); refreshes idle,
   // never the absolute expiry.
   const a = adminSession(req); if (!a) return admin401();
   if (hitsLimited(activityHits, a.session.id, 120, 60_000)) return { status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } };
   a.session.lastActiveAt = Date.now();
+  adminSessionTouchPersistAt = a.session.lastActiveAt;
+  await persistAdminSessions();
   return { status: 200, body: { ok: true, ...sessionTimes(a.session) } };
 }
-function adminLogoutApi(req) {
+async function adminLogoutApi(req) {
   const a = adminSession(req, true); if (!a) return admin401();
   const actor = sessionActor(a.session, req);
-  removeAdminSession(a.hash);
+  removeAdminSession(a.hash, false);
+  await persistAdminSessions();
   auditEvent("logout", "Admin logout", actor);
   return { status: 200, body: { ok: true } };
 }
@@ -356,28 +420,31 @@ function listSessionsApi(req) {
     .sort((x, y) => y.lastActiveAt - x.lastActiveAt);
   return { status: 200, body: { ok: true, count: sessions.length, sessions } };
 }
-function revokeSessionApi(req, body) {
+async function revokeSessionApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
   const id = typeof body.id === "string" ? body.id : "";
   for (const [hash, s] of adminSessions) if (s.id === id) {
-    removeAdminSession(hash);
+    removeAdminSession(hash, false);
+    await persistAdminSessions();
     auditEvent("session-revoke", "Ek saved Admin login revoke kiya (" + (s.client === "app" ? "app" : "web") + ")", sessionActor(a.session, req));
     return { status: 200, body: { ok: true, count: adminSessions.size } };
   }
   return { status: 404, body: { ok: false, error: "Ye login nahi mila" } };
 }
-function revokeOthersApi(req) {
+async function revokeOthersApi(req) {
   const a = adminSession(req, true); if (!a) return admin401();
   let removed = 0;
-  for (const hash of [...adminSessions.keys()]) if (hash !== a.hash) { removeAdminSession(hash); removed++; }
+  for (const hash of [...adminSessions.keys()]) if (hash !== a.hash) { removeAdminSession(hash, false); removed++; }
+  await persistAdminSessions();
   auditEvent("session-revoke-others", "Baaki saare saved Admin login revoke kiye (" + removed + ")", sessionActor(a.session, req));
   return { status: 200, body: { ok: true, count: adminSessions.size } };
 }
-function revokeAllApi(req, body) {
+async function revokeAllApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
   if (!consumeStepupToken(a.session, "revoke-all", body && body.stepupToken)) return stepup403("revoke-all");
   const actor = sessionActor(a.session, req), removed = adminSessions.size;
-  for (const hash of [...adminSessions.keys()]) removeAdminSession(hash);
+  for (const hash of [...adminSessions.keys()]) removeAdminSession(hash, false);
+  await persistAdminSessions();
   const summary = "Saare saved Admin login revoke kiye (" + removed + ")";
   auditEvent("session-revoke-all", summary, actor);
   sendSecurityAlert("revoke-all", summary, actor); // fire-and-forget, spam-limited; never blocks the action
@@ -405,14 +472,19 @@ async function createLoginChallenge(req, body) {
   loginReview.set(reviewHash, pendingHash);
   return pendingSecret;
 }
-function loginStatusApi(body, ip) {
+async function loginStatusApi(body, ip) {
   if (hitsLimited(pollHits, ip, 120, 60_000)) return { status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } };
   const secret = typeof body.pendingSecret === "string" ? body.pendingSecret : "";
   const hash = secret ? sha256Hex(secret) : "", ch = hash ? loginChallenges.get(hash) : null;
   if (!ch) return { status: 200, body: { ok: true, status: "expired" } }; // forged / consumed / unknown: same generic answer
   if (ch.expiresAt < Date.now()) { loginChallenges.delete(hash); if (ch.reviewHash) loginReview.delete(ch.reviewHash); return { status: 200, body: { ok: true, status: "expired" } }; }
   if (ch.status === "denied") return { status: 200, body: { ok: true, status: "denied" } };
-  if (ch.status === "approved") { loginChallenges.delete(hash); const tok = createAdminSession(ch); auditEvent("login-success", "Admin login poora hua", { client: ch.client, device: ch.device, ip: ch.ip }); return { status: 200, body: { ok: true, status: "approved", adminToken: tok } }; } // token delivered exactly once
+  if (ch.status === "approved") {
+    loginChallenges.delete(hash);
+    const made = await createAdminSession(ch);
+    auditEvent("login-success", "Admin login poora hua", { client: ch.client, device: ch.device, ip: ch.ip });
+    return { status: 200, body: { ok: true, status: "approved", adminToken: made.tok, ...sessionTimes(made.session) } };
+  } // token delivered exactly once
   return { status: 200, body: { ok: true, status: "pending" } };
 }
 function reviewChallenge(token) {
@@ -442,7 +514,7 @@ function loginReviewPage(url) {
     + '<div id="btns"><button class="ok" onclick="decide(\'approve\')">Approve — haan, main hoon</button>'
     + '<button class="no" onclick="decide(\'deny\')">Deny — ye main nahi</button></div><p id="out"></p></div>' + script + "</body></html>" };
 }
-function loginReviewApi(body) {
+async function loginReviewApi(body) {
   const decision = body.decision === "approve" ? "approve" : body.decision === "deny" ? "deny" : "";
   const found = decision ? reviewChallenge(body.token) : null;
   if (!found) return { status: 400, body: { ok: false, error: "Ye link ab valid nahi hai." } };
@@ -455,9 +527,10 @@ function loginReviewApi(body) {
   // and lock new Admin OTP request/verify for 30 minutes.
   for (const ch of loginChallenges.values()) { ch.status = "denied"; ch.reviewHash = ""; }
   loginReview.clear();
-  for (const hash of [...adminSessions.keys()]) removeAdminSession(hash); // sessions + their step-up codes/tokens
+  for (const hash of [...adminSessions.keys()]) removeAdminSession(hash, false); // sessions + their step-up codes/tokens
   for (const k of [...otps.keys()]) if (k.startsWith("admin:")) otps.delete(k);
   adminLockUntil = Date.now() + ADMIN_LOCK_MS;
+  await persistAdminSessions(); // revoked sessions + deny lock survive restart
   const denyActor = { client: found.ch.client, device: found.ch.device, ip: found.ch.ip };
   auditEvent("login-denied", "Email se Admin login deny kiya — saare saved login band, 30 minute lock", denyActor);
   sendSecurityAlert("login-denied", "Admin login deny hua — saare saved login band ho gaye aur Admin login 30 minute ke liye ruka hai", denyActor);
@@ -506,7 +579,7 @@ const cleanStr = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").trim();
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const redisOn = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
-const NK_REDIS = { settings: "nk:settings", orders: "nk:orders", credits: "nk:credits", audit: "nk:audit", mediaIndex: "nk:media-index", reviews: "nk:reviews", customers: "nk:customers", sales: "nk:sales" };
+const NK_REDIS = { settings: "nk:settings", orders: "nk:orders", credits: "nk:credits", audit: "nk:audit", mediaIndex: "nk:media-index", reviews: "nk:reviews", customers: "nk:customers", sales: "nk:sales", adminSessions: "nk:admin-sessions" };
 async function redisCmd(cmd, args, timeoutMs) {
   if (!redisOn) return null;
   try {
@@ -529,7 +602,7 @@ async function redisSet(key, value) {
 }
 async function loadFromRedis() {
   if (!redisOn) return false;
-  const [s, o, c, au, mi, rv, cu, sa] = await Promise.all([redisGet(NK_REDIS.settings), redisGet(NK_REDIS.orders), redisGet(NK_REDIS.credits), redisGet(NK_REDIS.audit), redisGet(NK_REDIS.mediaIndex), redisGet(NK_REDIS.reviews), redisGet(NK_REDIS.customers), redisGet(NK_REDIS.sales)]);
+  const [s, o, c, au, mi, rv, cu, sa, as] = await Promise.all([redisGet(NK_REDIS.settings), redisGet(NK_REDIS.orders), redisGet(NK_REDIS.credits), redisGet(NK_REDIS.audit), redisGet(NK_REDIS.mediaIndex), redisGet(NK_REDIS.reviews), redisGet(NK_REDIS.customers), redisGet(NK_REDIS.sales), redisGet(NK_REDIS.adminSessions)]);
   let loaded = false;
   if (typeof s === "string") { try { const obj = JSON.parse(s); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") { serverSettings = obj; loaded = true; } } catch (_) {} }
   if (typeof o === "string") { try { const arr = JSON.parse(o); if (Array.isArray(arr)) { serverOrders = arr; loaded = true; } } catch (_) {} }
@@ -539,6 +612,7 @@ async function loadFromRedis() {
   if (typeof rv === "string") { try { const arr = JSON.parse(rv); if (Array.isArray(arr)) { serverReviews = arr.map(cleanReview).filter(Boolean).slice(0, REVIEWS_CAP); loaded = true; } } catch (_) {} }
   if (typeof cu === "string") { try { const arr = JSON.parse(cu); if (Array.isArray(arr)) { serverCustomers = cleanCustomers(arr); loaded = true; } } catch (_) {} }
   if (typeof sa === "string") { try { const arr = JSON.parse(sa); if (Array.isArray(arr)) { serverSales = cleanStoredSales(arr); loaded = true; } } catch (_) {} } // after settings, so section ids are known
+  if (typeof as === "string") { try { if (restoreAdminSessions(JSON.parse(as))) { loaded = true; await persistAdminSessions(); } } catch (_) {} } // drop expired/invalid stored sessions
   if (loaded) console.log("redis: settings/orders/credits loaded from Upstash (durable store)");
   else console.log("redis: Upstash empty or unreachable — using file/memory state (will seed on next save)");
   return loaded;
@@ -613,7 +687,40 @@ async function sendSecurityAlert(type, summary, actor) {
 }
 
 /* ----- step-up fresh email OTP for dangerous actions ----- */
-const STEPUP_ACTIONS = { "payment-settings": "Payment settings badalna", "order-delete": "Order delete karna", "revoke-all": "Saare saved Admin login band karna" };
+const STEPUP_ACTIONS = { "payment-settings": "Payment settings badalna", "revoke-all": "Saare saved Admin login band karna" };
+/* Order delete is deliberately NOT a step-up email OTP action (owner
+   request 2026-12-16): it uses the owner's own secret delete code from
+   Render Environment only (NK_ADMIN_DELETE_CODE). The value is never in
+   code, files, responses, audit summaries or logs. There is no OTP
+   fallback when the env var is missing. */
+const DELETE_CODE_MAX_WRONG = 5;
+const DELETE_CODE_LOCK_MS = testMs("NK_TEST_DELETE_CODE_LOCK_MS", 15 * 60 * 1000);
+const deleteCodeState = new Map(); // session/IP bucket -> {wrong, lockedUntil}; never the code
+function deleteCodeBuckets(session, req) { return ["session:" + session.id, "ip:" + (clientIp(req) || "unknown")]; }
+function checkDeleteCode(req, session, supplied) {
+  const expected = String(process.env.NK_ADMIN_DELETE_CODE || "").trim();
+  if (!/^\d{4,12}$/.test(expected)) return { status: 503, body: { ok: false, deleteCodeNotSet: true, error: "Order delete ka secret code abhi set nahi hai — Render Environment me NK_ADMIN_DELETE_CODE set karein. Order delete nahi hua." } };
+  const now = Date.now(), buckets = deleteCodeBuckets(session, req);
+  for (const k of buckets) {
+    const st = deleteCodeState.get(k);
+    if (st && st.lockedUntil > now) return { status: 429, body: { ok: false, deleteCodeLocked: true, retryInSec: Math.ceil((st.lockedUntil - now) / 1000), error: "Bahut baar galat delete code dala gaya — order delete 15 minute ke liye band hai." } };
+    if (st && st.lockedUntil && st.lockedUntil <= now) deleteCodeState.delete(k);
+  }
+  const given = typeof supplied === "string" ? supplied.trim() : "";
+  // Hash first so timingSafeEqual always compares equal-length buffers.
+  const good = /^\d{4,12}$/.test(given) && crypto.timingSafeEqual(sha(given), sha(expected));
+  if (good) { buckets.forEach((k) => deleteCodeState.delete(k)); return null; }
+  let locked = false, wrong = 0;
+  for (const k of buckets) {
+    const st = deleteCodeState.get(k) || { wrong: 0, lockedUntil: 0 };
+    st.wrong += 1; wrong = Math.max(wrong, st.wrong);
+    if (st.wrong >= DELETE_CODE_MAX_WRONG) { st.lockedUntil = now + DELETE_CODE_LOCK_MS; locked = true; }
+    deleteCodeState.set(k, st);
+  }
+  auditEvent("order-delete-code-failed", locked ? "Order delete galat code par lock hua" : "Order delete galat code par roka gaya", sessionActor(session, req)); // never the supplied/expected code
+  if (locked) return { status: 429, body: { ok: false, deleteCodeLocked: true, retryInSec: Math.ceil(DELETE_CODE_LOCK_MS / 1000), error: "Bahut baar galat delete code dala gaya — order delete 15 minute ke liye band hai." } };
+  return { status: 400, body: { ok: false, deleteCodeWrong: true, attemptsLeft: DELETE_CODE_MAX_WRONG - wrong, error: "Delete code galat hai — order delete nahi hua." } };
+}
 const STEPUP_OTP_TTL = testMs("NK_TEST_STEPUP_OTP_TTL_MS", 5 * 60 * 1000);
 const STEPUP_TOKEN_TTL = testMs("NK_TEST_STEPUP_TOKEN_TTL_MS", 5 * 60 * 1000);
 const STEPUP_COOLDOWN_MS = testMs("NK_TEST_STEPUP_COOLDOWN_MS", 30 * 1000);
@@ -1270,15 +1377,14 @@ async function notifyAdminStage(rec, st, pdfAtt) {
 async function deleteOrderApi(req, body) {
   const a = adminSession(req, true);
   if (!a) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
-  // Step-up ALWAYS, checked first; the token is consumed only when the
-  // delete will actually happen, so a 404/409 does not burn it and a
-  // replay after a real delete always fails.
-  if (!stepupTokenRecord(a.session, "order-delete", body && body.stepupToken)) return stepup403("order-delete");
+  // Owner secret delete code, checked server-side before anything about
+  // the order is revealed. No email OTP is requested or sent for delete.
+  const codeError = checkDeleteCode(req, a.session, body && body.deleteCode);
+  if (codeError) return codeError;
   const id = cleanStr(body.id, 40);
   const idx = serverOrders.findIndex((x) => x.id === id);
   if (idx < 0) return { status: 404, body: { ok: false, error: "Order nahi mila" } };
   if (serverOrders[idx].stage !== "cancelled") return { status: 409, body: { ok: false, error: "Sirf cancelled order delete ho sakta hai" } };
-  if (!consumeStepupToken(a.session, "order-delete", body.stepupToken)) return stepup403("order-delete");
   serverOrders.splice(idx, 1); persistOrders();
   const summary = "Order " + id + " delete kiya (cancelled tha)";
   auditEvent("order-delete", summary, sessionActor(a.session, req)); // order ID only, no customer data
@@ -3361,13 +3467,13 @@ http.createServer(async (req, res) => {
       const body = parsed.body;
       if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(body, clientIp(req)));
       if (url.pathname === "/api/otp/verify") return sendJson(res, await verifyOtp(body, req));
-      if (url.pathname === "/api/admin/login/status") return sendJson(res, loginStatusApi(body, clientIp(req)));
-      if (url.pathname === "/api/admin/login/review") return sendJson(res, loginReviewApi(body));
-      if (url.pathname === "/api/admin/logout") return sendJson(res, adminLogoutApi(req));
-      if (url.pathname === "/api/admin/sessions/revoke") return sendJson(res, revokeSessionApi(req, body));
-      if (url.pathname === "/api/admin/sessions/revoke-others") return sendJson(res, revokeOthersApi(req));
-      if (url.pathname === "/api/admin/sessions/revoke-all") return sendJson(res, revokeAllApi(req, body));
-      if (url.pathname === "/api/admin/activity") return sendJson(res, adminActivityApi(req));
+      if (url.pathname === "/api/admin/login/status") return sendJson(res, await loginStatusApi(body, clientIp(req)));
+      if (url.pathname === "/api/admin/login/review") return sendJson(res, await loginReviewApi(body));
+      if (url.pathname === "/api/admin/logout") return sendJson(res, await adminLogoutApi(req));
+      if (url.pathname === "/api/admin/sessions/revoke") return sendJson(res, await revokeSessionApi(req, body));
+      if (url.pathname === "/api/admin/sessions/revoke-others") return sendJson(res, await revokeOthersApi(req));
+      if (url.pathname === "/api/admin/sessions/revoke-all") return sendJson(res, await revokeAllApi(req, body));
+      if (url.pathname === "/api/admin/activity") return sendJson(res, await adminActivityApi(req));
       if (url.pathname === "/api/admin/stepup/request") return sendJson(res, await stepupRequestApi(req, body));
       if (url.pathname === "/api/admin/stepup/verify") return sendJson(res, stepupVerifyApi(req, body));
       if (url.pathname === "/api/order") return sendJson(res, await handleOrder(body, req));
