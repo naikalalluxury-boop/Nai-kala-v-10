@@ -917,14 +917,23 @@ function stepupVerifyApi(req, body) {
 const ORDERS_FILE = path.join(__dirname, "data", "orders.json");
 let serverOrders = [];
 try { const raw = fs.readFileSync(ORDERS_FILE, "utf8"); const arr = JSON.parse(raw); if (Array.isArray(arr)) serverOrders = arr; } catch (_) {}
-function persistOrders() { try { fs.mkdirSync(path.dirname(ORDERS_FILE), { recursive: true }); fs.writeFileSync(ORDERS_FILE, JSON.stringify(serverOrders)); } catch (e) { console.error("orders persist failed:", e.message); } redisSet(NK_REDIS.orders, JSON.stringify(serverOrders)); }
+/* Durable writes (2026-12-17): order placement and Admin settings saves now
+   AWAIT the store instead of fire-and-forget. When Redis is configured it is
+   the durable store and its result decides; the local JSON file is always
+   written too (Render disk is ephemeral, but it is the only store locally).
+   The old sync names stay as wrappers for lower-risk callers (stage moves,
+   stock, deletes), which keep today's behaviour. */
+function writeLocalJson(file, value, label) { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); return true; } catch (e) { console.error(label + " persist failed:", e.message); return false; } }
+async function persistOrdersDurable() { const local = writeLocalJson(ORDERS_FILE, serverOrders, "orders"); if (!redisOn) return local; return redisSet(NK_REDIS.orders, JSON.stringify(serverOrders)); }
+function persistOrders() { persistOrdersDurable(); }
 
 /* ---------- public settings store: Admin changes go live for all customers ---------- */
 const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
 const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden"];
 let serverSettings = { updatedAt: 0, data: {} };
 try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
-function persistSettings() { try { fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(serverSettings)); } catch (e) { console.error("settings persist failed:", e.message); } redisSet(NK_REDIS.settings, JSON.stringify(serverSettings)); }
+async function persistSettingsDurable() { const local = writeLocalJson(SETTINGS_FILE, serverSettings, "settings"); if (!redisOn) return local; return redisSet(NK_REDIS.settings, JSON.stringify(serverSettings)); }
+function persistSettings() { persistSettingsDurable(); }
 /* Settings sanitizer: Admin-saved JSON is served to every customer, so it is
    cleaned on the way IN — prototype keys stripped recursively, account/pay
    fields whitelisted, links https-only, image data URLs strictly validated
@@ -1093,7 +1102,7 @@ function cataloguePriceChanges(prev, picked) {
   if (picked.wh !== undefined) diffMap(isPlainObject(prev.wh) ? prev.wh.prices : {}, isPlainObject(picked.wh) ? picked.wh.prices : {});
   return { count, keys };
 }
-function saveSettingsApi(req, body) {
+async function saveSettingsApi(req, body) {
   const a = adminSession(req, true); // mutating endpoint: refreshes idle
   if (!a) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
   const picked = pickSettings(body && body.settings);
@@ -1122,8 +1131,16 @@ function saveSettingsApi(req, body) {
   }
   const changedKeys = Object.keys(picked).filter((k) => stableJson(picked[k]) !== stableJson(prev[k]));
   const priceChanges = cataloguePriceChanges(prev, picked);
+  const beforeSave = serverSettings;
   serverSettings = { updatedAt: Date.now(), data: { ...prev, ...picked } };
-  persistSettings();
+  if (!(await persistSettingsDurable())) {
+    /* The durable store refused the write: put the previous settings back
+       (memory and local file) and say so, instead of reporting a save that
+       a restart would silently lose. Nothing was audited as changed. */
+    serverSettings = beforeSave;
+    writeLocalJson(SETTINGS_FILE, serverSettings, "settings");
+    return { status: 503, body: { ok: false, error: "Settings save nahi ho payi — server store jawab nahi de raha. Thodi der baad dobara save karein." } };
+  }
   const actor = sessionActor(a.session, req);
   if (changedKeys.length) auditEvent("settings-save", "Settings save — badle keys: " + changedKeys.join(", "), actor); // keys only, no values
   if (priceChanges.count) auditEvent("catalogue-price-change", "Catalogue price badli (" + priceChanges.count + ")" + (priceChanges.keys.length ? ": " + priceChanges.keys.join(", ") : ""), actor);
@@ -1185,7 +1202,7 @@ function priceWarningForOrder(o) {
     return lines.length ? { at: Date.now(), lines } : null;
   } catch (e) { console.error("price warning check failed:", e.message); return null; }
 }
-function storeOrder(o, linkedCustomer) {
+async function storeOrder(o, linkedCustomer) {
   if (!o || !ORDER_ID_RE.test(String(o.id || ""))) return false;
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = isPlainObject(o.customer) ? o.customer : {};
@@ -1210,7 +1227,12 @@ function storeOrder(o, linkedCustomer) {
   // Caveat: orders persist as one Redis value, so very large histories
   // (screenshots included) will eventually need a real database/archive.
   while (serverOrders.length > 5000) { const i = serverOrders.findIndex((x) => x.stage === "cancelled"); if (i < 0) break; serverOrders.splice(i, 1); }
-  persistOrders();
+  /* Awaited (2026-12-17): a success reply now normally means the order is in
+     the durable store. If the store is down the order still stands in memory
+     + local file and the order mail (the permanent backup) is still sent --
+     rejecting an already-paid order here would only make the customer pay or
+     submit twice. The failure is logged loudly for the owner/host logs. */
+  if (!(await persistOrdersDurable())) console.error("[order " + cleanStr(o.id, 40) + "] DURABLE STORE WRITE FAILED -- order kept in memory/local file and mailed; check Redis");
   return true;
 }
 function listOrders(req) {
@@ -1775,7 +1797,10 @@ function validateOrder(o) {
     if (!Number.isInteger(q) || q < 1 || q > 999 || !Number.isFinite(pr) || pr < 0 || pr > 10000000) return bad("Order items galat hain");
     lineSum += pr * q;
   }
-  if (subtotal <= 0 || discount < 0 || discount > subtotal + 1 || delivery < 0) return bad("Order amount galat hai");
+  if (subtotal <= 0 || discount < 0 || discount > subtotal || delivery < 0) return bad("Order amount galat hai");
+  if (typeof c.address !== "string" || !c.address.trim() || c.address.length > 500) return bad("Sahi address likhiye");
+  if (typeof c.city !== "string" || !c.city.trim() || c.city.length > 120) return bad("Sahi city likhiye");
+  for (const f of ["state", "district"]) if (c[f] !== undefined && (typeof c[f] !== "string" || c[f].length > 120)) return bad("Address galat hai");
   if (Math.abs(lineSum - subtotal) > 1) return bad("Order amount items se match nahi karta — page refresh karke dobara try karein");
   if (Math.abs((subtotal - discount + delivery) - total) > 1) return bad("Order total match nahi karta — page refresh karke dobara try karein");
   const mid = typeof o.mid === "string" ? o.mid : "";
@@ -1788,6 +1813,50 @@ function validateOrder(o) {
     if (!pay.get(mid)) return bad("Ye payment option abhi band hai — kripya doosra option chuniye");
   }
   if (o.tier === "wholesaler" && mid === "cod") return bad("Wholesale order par Cash on Delivery nahi hai — UPI proof zaroori hai");
+  /* ---- Server-recomputed commerce rules (2026-12-17) ----
+     The server still has no catalogue, so line prices stay client-reported
+     (owner verifies amount + UTR by hand). What the server DOES know --
+     Admin ship settings, wholesale minimum, coupons and bank details -- is
+     now enforced here, with exactly the frontend formulas, so a crafted
+     payload cannot zero the delivery, invent a coupon discount, order
+     wholesale below the minimum, or pay into blank bank details.
+     Delivery: wholesale free; otherwise the after-discount amount below
+     ship.freeAbove pays ship.fee, and freeAbove itself (Rs 400 today) is
+     FREE (>=, not >). A mismatch is rejected, never silently adjusted:
+     the customer has already paid the shown total, so quietly changing
+     the total would make the bill disagree with the payment. */
+  const nkData = serverSettings.data || {};
+  const nkWholesale = o.tier === "wholesaler" || mid === "wholesale";
+  const nkShip = isPlainObject(nkData.ship) ? nkData.ship : {};
+  const nkFee = nkShip.fee == null ? 80 : Math.max(0, Number(nkShip.fee) || 0);
+  const nkFreeAbove = nkShip.freeAbove == null ? 400 : Math.max(1, Number(nkShip.freeAbove) || 400);
+  const nkPayable = subtotal - discount;
+  if (nkPayable <= 0) return bad("Order amount galat hai");
+  const nkExpectedDelivery = nkWholesale ? 0 : (nkPayable < nkFreeAbove ? nkFee : 0);
+  if (delivery !== nkExpectedDelivery)
+    return bad("Delivery charge match nahi karta — page refresh karke dobara try karein. Agar payment ho chuka hai to dobara payment na karein, Nai Kala se sampark karein.");
+  if (nkWholesale) {
+    const nkWh = isPlainObject(nkData.wh) ? nkData.wh : {};
+    const nkMoq = Math.max(1, Math.floor(Number(nkWh.moq)) || 10); // Admin setting; 10 when unset (today)
+    if (o.items.some((x) => Number(x.qty) < nkMoq))
+      return bad("Wholesale me har item par minimum " + nkMoq + " pcs chahiye");
+  }
+  if (discount > 0) {
+    /* The discount field is only ever a legacy settings coupon (sale prices
+       ride in the line prices). It must name a real Admin coupon and equal
+       that coupon's amount on this subtotal. */
+    const nkCode = String(o.couponCode || "").trim().toUpperCase();
+    const nkCoupon = (Array.isArray(nkData.coupons) ? nkData.coupons : [])
+      .find((x) => isPlainObject(x) && String(x.code || "").trim().toUpperCase() === nkCode && nkCode);
+    if (!nkCoupon) return bad("Coupon sahi nahi hai — page refresh karke dobara try karein");
+    const nkExpectedDiscount = subtotal - Math.round(subtotal * (100 - (Number(nkCoupon.pct) || 0)) / 100);
+    if (Math.abs(discount - nkExpectedDiscount) > 1) return bad("Coupon discount match nahi karta — page refresh karke dobara try karein");
+  }
+  if (mid === "bank") {
+    const nkBank = isPlainObject(nkData.bank) ? nkData.bank : {};
+    if (!String(nkBank.holder || "").trim() || !String(nkBank.acc || "").trim() || !String(nkBank.ifsc || "").trim())
+      return bad("Bank transfer abhi available nahi hai — kripya UPI se pay karein");
+  }
   const utr = String(o.utr || "").trim();
   if (mid === "cod") {
     o.shot = ""; o.utr = ""; // COD carries no proof; never store stray data
@@ -1907,7 +1976,7 @@ async function handleOrder(body, req) {
   // An expired/invalid customer token never loses an already-paid order:
   // it is accepted unlinked and the response says accountLinked:false.
   const linked = req && o.tier !== "wholesaler" && o.mid !== "wholesale" ? customerAuth(req) : null; // wholesale stays its own local flow
-  if (!storeOrder(o, linked ? linked.customer : null)) return { status: 409, body: { ok: false, error: "Ye order pehle se place ho chuka hai", duplicate: true } };
+  if (!(await storeOrder(o, linked ? linked.customer : null))) return { status: 409, body: { ok: false, error: "Ye order pehle se place ho chuka hai", duplicate: true } };
   try { stockDecrementForOrder(o); } catch (e) { console.error("[order " + cleanStr(o.id, 40) + "] stock decrement failed:", e.message); }
   // Client invoiceHtml/customerInvoiceHtml ignored entirely: server text + server PDF only.
   const lines = [];
@@ -3584,7 +3653,7 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/order/refund-sent") return sendJson(res, await refundSentApi(req, body));
       if (url.pathname === "/api/order/delete") return sendJson(res, await deleteOrderApi(req, body));
       if (url.pathname === "/api/credits/gift-given") return sendJson(res, await giftGivenApi(req, body));
-      if (url.pathname === "/api/admin/settings") return sendJson(res, saveSettingsApi(req, body));
+      if (url.pathname === "/api/admin/settings") return sendJson(res, await saveSettingsApi(req, body));
       if (url.pathname === "/api/admin/media/photo") return sendJson(res, await mediaPhotoApi(req, body, "photo"));
       if (url.pathname === "/api/admin/media/poster") return sendJson(res, await mediaPhotoApi(req, body, "poster"));
       if (url.pathname === "/api/admin/media/video-url") return sendJson(res, await mediaVideoUrlApi(req, body));
