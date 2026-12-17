@@ -1190,7 +1190,7 @@ window.nkVC=function(key,params){try{if(window.__nkLastVC===key)return;window.__
   var INNER = {s:1,c:1,cart:1,billing:1,done:1,wishlist:1,shop:1,compare:1,
     help:1,me:1,track:1,sale:1,gift:1,privacy:1,cookies:1,terms:1,refund:1,
     contact:1,kaarigari:1,collection:1,"nai-ai":1,bandhu:1,
-    "wh-login":1,"wh-docs":1,wholesale:1};
+    "wh-login":1,"wh-docs":1,wholesale:1,bundle:1,bundles:1};
   function sync(){
     var r = (location.hash || "").split("/")[1] || "";
     document.documentElement.classList.toggle("nk-main-page", !INNER[r]);
@@ -1356,7 +1356,7 @@ function nkSanitizeShop(t){
   if(Array.isArray(t.newSecs))t.newSecs=t.newSecs.filter(function(x){return Array.isArray(x)&&/^[A-Za-z0-9_-]{1,40}$/.test(String(x[0]||""))});
   return t;
 }
-var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden"];
+var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
 function nkCachePick(t){var o={};if(t&&typeof t==="object")NK_CACHE_KEYS.forEach(function(k){if(t[k]!==undefined)o[k]=t[k]});return o}
 const ph=(src,alt)=>{src=nkSafeImg(src);return src?'<div class="ph"><img src="'+e(src)+'" alt="'+e(alt||"")+'" loading="lazy"></div>':'<div class="ph"><div class="nk-missing"><b>'+e(String(alt||"Nai Kala").trim())+'</b><small>Photo available nahi hai</small></div></div>'};
 const card=(c,x,i)=>`<div class="card pop" style="--d:${i*50}ms"><div class="tile">${ph(x.img,x.name)}</div><h3>${e(x.name)}</h3><span>${e(x.desc)}</span><b>${x.multi?"From ":""}₹${x.p}</b></div>`;
@@ -1712,7 +1712,7 @@ $("app").innerHTML=h+"</section>"}
 function loginNext(){["name","email","phone","address","city","pin"].forEach(k=>cust[k]=$("b_"+k).value.trim());if(!cust.name||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cust.email)||!/^\d{10}$/.test(cust.phone)||!cust.address)return toast2("Sab details sahi bhariye");bs=2;billing()}
 function pickShot(i){const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{shot=String(r.result);$("shotp").innerHTML=`<img src="${shot}" alt="Payment screenshot" style="max-width:200px">`};r.readAsDataURL(f)}
 function proceedPay(){if(activeTier()==="wholesaler"&&cartCount()<(+A.wh.moq||10))return toast2(`Wholesale order ke liye minimum ${+A.wh.moq||10} pieces chahiye — abhi ${cartCount()} hain`);const u=$("b_utr").value.trim();if(!/^[A-Za-z0-9]{6,22}$/.test(u))return toast2("Sahi UTR likhiye");const d=new Date(),id=nkOrderId(d);
-const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k)})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:grandT(),customer:Object.assign({},cust),utr:u,shot,stage:"placed",tier:activeTier()};
+const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k),bundleId:c.bundleId||"",bundleItems:c.bundleItems||[]})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:grandT(),customer:Object.assign({},cust),utr:u,shot,stage:"placed",tier:activeTier()};
 A.orders.unshift(o);A.mails.unshift({to:A.acct.email,subject:"New order "+id,body:"ORDER ID: "+id+"\n\n\n"+billText(o)});
 A.cart=[];A.applied="";shot="";bs=1;lastO=o;save();badge();location.hash="#/done"}
 function billText(o){return "NAI KALA — Order "+o.id+"\nCustomer: "+o.customer.name+" · "+o.customer.phone+"\n"+o.items.map(x=>x.name+" x"+x.qty+" = "+R(x.price*x.qty)).join("\n")+"\nSubtotal: "+R(o.subtotal!=null?o.subtotal:o.total)+"\nDelivery: "+((o.delivery||0)>0?R(o.delivery):((o.tier||"customer")==="wholesaler"?"FREE (Wholesale)":"FREE — "+R(shipFee())+" waived"))+"\nTotal: "+R(o.total)+"\nUTR: "+o.utr}
@@ -2921,7 +2921,7 @@ $("app").innerHTML=h+"</section>"}
 function billText(o){return "NAI KALA — Order "+o.id+"\nCustomer: "+o.customer.name+" · "+o.customer.phone+" · "+o.customer.email+"\nAddress: "+nkCustomerAddressText(o.customer)+"\n"+o.items.map(x=>x.name+" x"+x.qty+" = "+R(x.price*x.qty)).join("\n")+(o.saleDiscount?"\nSale discount: -"+R(o.saleDiscount):"")+(o.discount?"\nCoupon discount: -"+R(o.discount):"")+"\nDelivery: "+((o.delivery||0)>0?R(o.delivery):"FREE")+"\nTotal: "+R(o.total)+"\nPayment: "+o.method+(o.utr?"\nUTR: "+o.utr:"")}
 function proceedPay(){const m=A.pay.find(x=>x.id==pm);if(!m)return toast2("Payment option chuniye");const ue=$("b_utr"),u=ue?ue.value.trim():"";if(m.id=="razorpay"&&!m.link)return toast2("Razorpay details admin ne abhi set nahi kiye");const need=m.id=="upi"||m.id=="bank"||m.id=="razorpay";if(need&&!/^[A-Za-z0-9_]{6,30}$/.test(u))return toast2("Sahi UTR / Payment ID likhiye");
 const d=new Date(),id=nkOrderId(d);
-const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k)})),total:totT(),customer:Object.assign({},cust),utr:u,shot,stage:"placed",method:m.name,mid:m.id,tier:at};
+const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k),bundleId:c.bundleId||"",bundleItems:c.bundleItems||[]})),total:totT(),customer:Object.assign({},cust),utr:u,shot,stage:"placed",method:m.name,mid:m.id,tier:at};
 A.orders.unshift(o);A.mails.unshift({to:A.acct.ownerEmail,subject:"New order "+id,body:"ORDER ID: "+id+"\n\n\n"+billText(o)});nkNotifyOrder(o);
 A.cart=[];A.applied="";shot="";bs=1;pm="";lastO=o;save();badge();location.hash="#/done"}
 function invoiceHTML(o){const stg=o.stage||"placed",cod=o.mid=="cod",x=(stg=="cancelled"||stg=="rejected"),verified=(stg==="confirmed"||stg==="dispatched"||stg==="delivered"),dt=new Date(o.date),ds=dt.toLocaleDateString("en-IN",{day:"2-digit",month:"long",year:"numeric"}),ts=dt.toLocaleString("en-IN");
@@ -4449,7 +4449,7 @@ function proceedPay(){
   const u0=window.nkFCMeU?window.nkFCMeU():null;
   const wu=(A.whUsers&&A.whUsers.find(function(x){return x.phone===A.whSession;}));
   const loginId=(u0&&u0.id)||(wu&&wu.id)||"";
-  const o={id:nkOrderId(d),date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k)})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:grandT(),customer:Object.assign({},cust,{loginId:loginId}),utr:u,shot:(m.id==="cod"&&nkShotMethod!=="cod")?"":shot,stage:"placed",method:m.name,mid:m.id,tier:at};
+  const o={id:nkOrderId(d),date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k),bundleId:c.bundleId||"",bundleItems:c.bundleItems||[]})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:grandT(),customer:Object.assign({},cust,{loginId:loginId}),utr:u,shot:(m.id==="cod"&&nkShotMethod!=="cod")?"":shot,stage:"placed",method:m.name,mid:m.id,tier:at};
   try{if(window.nkFCOrderSnapshot)window.nkFCOrderSnapshot(o)}catch(_){}
   const donePlacing=function(){ window._nkPlacing=false; const b2=$("ppBtn"); if(b2){b2.disabled=false;b2.textContent=b2.getAttribute("data-label")||"Submit for Verification";} };
   return nkSubmitOrder(o).then(function(res){
@@ -4852,7 +4852,7 @@ window.nkNotifyOrder=function(o){
   try{
     try{if(typeof emailInvoiceHTML==="function"){invA=emailInvoiceHTML(o,o.shot||"");inv=emailInvoiceHTML(o,"")}}catch(_){}
     if(!invA){try{if(typeof invoiceHTML==="function"){inv=invoiceHTML(o)||""}}catch(_){inv=""}try{if(typeof adminBillHTML==="function"){invA=adminBillHTML(o)||inv}}catch(_){invA=inv}}
-    var payload=JSON.stringify({order:{id:o.id,total:o.total,method:o.method||"",mid:o.mid||"",utr:o.utr||"",shot:o.shot||"",stage:o.stage||"placed",tier:o.tier||"customer",subtotal:o.subtotal,discount:o.discount,delivery:o.delivery,items:(o.items||[]).map(function(x){return{name:x.name,variant:x.variant||"",qty:x.qty,price:x.price,k:x.k,skey:x.skey||nkSkeyFromK(x.k),saleId:x.saleId||""}}),sales:o.sales||[],saleDiscount:o.saleDiscount||0,couponCode:o.couponCode||"",settingsUpdatedAt:o.settingsUpdatedAt||0,customer:{name:(o.customer||{}).name||"",phone:(o.customer||{}).phone||"",email:(o.customer||{}).email||"",address:(o.customer||{}).address||"",city:(o.customer||{}).city||"",district:(o.customer||{}).district||"",state:(o.customer||{}).state||"",pin:(o.customer||{}).pin||"",loginId:(o.customer||{}).loginId||""},date:o.date||""},invoiceHtml:invA,customerInvoiceHtml:inv});
+    var payload=JSON.stringify({order:{id:o.id,total:o.total,method:o.method||"",mid:o.mid||"",utr:o.utr||"",shot:o.shot||"",stage:o.stage||"placed",tier:o.tier||"customer",subtotal:o.subtotal,discount:o.discount,delivery:o.delivery,items:(o.items||[]).map(function(x){return{name:x.name,variant:x.variant||"",qty:x.qty,price:x.price,k:x.k,skey:x.skey||nkSkeyFromK(x.k),saleId:x.saleId||"",bundleId:x.bundleId||"",bundleItems:x.bundleItems||[]}}),sales:o.sales||[],saleDiscount:o.saleDiscount||0,couponCode:o.couponCode||"",settingsUpdatedAt:o.settingsUpdatedAt||0,customer:{name:(o.customer||{}).name||"",phone:(o.customer||{}).phone||"",email:(o.customer||{}).email||"",address:(o.customer||{}).address||"",city:(o.customer||{}).city||"",district:(o.customer||{}).district||"",state:(o.customer||{}).state||"",pin:(o.customer||{}).pin||"",loginId:(o.customer||{}).loginId||""},date:o.date||""},invoiceHtml:invA,customerInvoiceHtml:inv});
   }catch(_){return Promise.resolve({ok:false,error:"The order could not be prepared. Please refresh the page and try again. Do not pay again.",kind:"build"});}
   var bytes=payload.length;
   try{bytes=new TextEncoder().encode(payload).length;}catch(_){}
@@ -5074,7 +5074,7 @@ window.proceedPay=function(){
   if(window._nkPlacing)return; window._nkPlacing=true;
   const ppBtn=$("ppBtn"); if(ppBtn){ppBtn.disabled=true;ppBtn.textContent="⏳ Order place ho raha hai…";}
   const d=new Date(),id=nkOrderId(d);
-  const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k)})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:tot,customer:{name:u.org,email:u.email||"",phone:u.phone,address:u.gali,state:u.state,district:u.district,city:u.district,pin:u.pin,loginId:u.id||""},utr,shot,stage:"placed",method:"Wholesale Payment",mid:"wholesale",tier:"wholesaler"};
+  const o={id,date:d.toISOString(),items:A.cart.map(c=>({name:nkCartDisplayName(c),variant:nkCartVariant(c),price:cartPrice(c),qty:c.qty,k:c.k,skey:nkSkeyFromK(c.k),bundleId:c.bundleId||"",bundleItems:c.bundleItems||[]})),subtotal:subT(),discount:subT()-totT(),delivery:deliveryFee(),total:tot,customer:{name:u.org,email:u.email||"",phone:u.phone,address:u.gali,state:u.state,district:u.district,city:u.district,pin:u.pin,loginId:u.id||""},utr,shot,stage:"placed",method:"Wholesale Payment",mid:"wholesale",tier:"wholesaler"};
   try{if(window.nkFCOrderSnapshot)window.nkFCOrderSnapshot(o)}catch(_){}
   const donePlacing=function(){ window._nkPlacing=false; const b2=$("ppBtn"); if(b2){b2.disabled=false;b2.textContent="Place Wholesale Order";} };
   return nkSubmitOrder(o).then(function(res){
@@ -5480,7 +5480,7 @@ buildMenu();route();
 <script>
 /* ===== Live Admin Settings Sync (v10.7): Admin change -> sab customers ko live ===== */
 (function(){
-  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden"];
+  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
   var fetching=false;
   
   
@@ -5512,7 +5512,7 @@ buildMenu();route();
     if(!s||typeof s!=="object") return false;
     nkSanitizeShop(s);
     var changed=false; var _whActive=!!(A.wh&&A.wh.active);
-    KEYS.forEach(function(k){ if(s[k]===undefined) return; if(k==="pay"&&(!Array.isArray(s[k])||!s[k].length)) return; if(k==="gift"&&(!s[k]||typeof s[k]!=="object"||!Object.keys(s[k]).length)) return; if(JSON.stringify(A[k])!==JSON.stringify(s[k])){ A[k]=s[k]; changed=true; } });
+    KEYS.forEach(function(k){ if(s[k]===undefined){if(["bundles","bundlesDeleted","wholesaleOn","featureStudio"].indexOf(k)>=0&&A[k]!==undefined){delete A[k];changed=true} return; } if(k==="pay"&&(!Array.isArray(s[k])||!s[k].length)) return; if(k==="gift"&&(!s[k]||typeof s[k]!=="object"||!Object.keys(s[k]).length)) return; if(JSON.stringify(A[k])!==JSON.stringify(s[k])){ A[k]=s[k]; changed=true; } });
     if(s.wh&&A.wh)A.wh.active=_whActive;
     if(!changed) return false;
     A._settingsAt=at||0;
@@ -8974,8 +8974,8 @@ if(typeof nkMapPlace==="function"){
 function applyPublicSettings(j){
   if(!j||!j.ok||!j.settings)return;
   var s=j.settings;
-  ["sectionState","itemDesc","itemHidden","del","secOn","coupons","sale","ship"].forEach(function(k){
-    if(s[k]!==undefined)A[k]=s[k]});
+  ["sectionState","itemDesc","itemHidden","del","secOn","coupons","sale","ship","bundles","bundlesDeleted","wholesaleOn","featureStudio"].forEach(function(k){
+    if(s[k]!==undefined)A[k]=s[k];else if(["bundles","bundlesDeleted","wholesaleOn","featureStudio"].indexOf(k)>=0)delete A[k]});
   if(j.updatedAt)A._settingsAt=j.updatedAt;
 }
 window.nkFCRefresh=function(reroute){
@@ -9339,14 +9339,14 @@ body:has(.nk-cookiebar) #bb{display:none!important}
   var KNOWN={"":1,s:1,c:1,cart:1,billing:1,done:1,wishlist:1,shop:1,compare:1,
     help:1,me:1,track:1,sale:1,gift:1,privacy:1,cookies:1,terms:1,refund:1,
     contact:1,kaarigari:1,collection:1,"nai-ai":1,bandhu:1,"wh-login":1,
-    "wh-docs":1,wholesale:1};
+    "wh-docs":1,wholesale:1,bundle:1,bundles:1};
   var TITLES={cart:"Cart",billing:"Checkout",done:"Order placed",wishlist:"Wishlist",
     shop:"All designs",compare:"Compare",help:"Help Centre",me:"My account",
     track:"Track order",sale:"Sale",gift:"Gifts",privacy:"Privacy Policy",
     cookies:"Cookie Policy",terms:"Terms of Service",refund:"Refund and Return Policy",
     contact:"Contact Us",kaarigari:"About Us",collection:"Collection",
     "nai-ai":"Nai AI",bandhu:"Bandhu AI","wh-login":"Wholesale login",
-    "wh-docs":"Wholesale",wholesale:"Wholesale"};
+    "wh-docs":"Wholesale",wholesale:"Wholesale",bundle:"Bundle",bundles:"Bundles"};
   var HOME_TITLE="Nai Kala – Handcrafted White Marble Décor | नई कला";
   function parts(){return (location.hash||"#/").split("/")}
   function setTitle(){
@@ -9457,7 +9457,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
       return {"@type":"ListItem","position":i+1,"name":x.name,"url":BASE+"/product/"+x.slug+"/"}})};
   }
   function applyPath(tries){
-    var m=location.pathname.match(/^\/(product|category)\/([^\/]+)\/?$/);
+    var m=location.pathname.match(/^\/(product|category|bundle)\/([^\/]+)\/?$/);
     var shop=/^\/shop\/?$/.test(location.pathname);
     if(!m&&!shop){
       if(location.pathname==="/"&&!location.hash){
@@ -9472,6 +9472,21 @@ body:has(.nk-cookiebar) #bb{display:none!important}
       history.replaceState(null,"","/shop/#/shop");window.route&&route();return;
     }
     var slug=decodeURIComponent(m[2]).toLowerCase();
+    if(m[1]==="bundle"){
+      var bid=decodeURIComponent(m[2]).toLowerCase();
+      var bb=(typeof window.nkBundleSeo==="function")?window.nkBundleSeo(bid):null;
+      if(!bb){retry(tries);return}
+      meta(bb.name+" | Nai Kala",bb.desc,"/bundle/"+bid+"/");
+      var bprod={"@context":"https://schema.org","@type":"Product","name":bb.name,
+        "description":bb.desc,"url":BASE+"/bundle/"+bid+"/",
+        "brand":{"@type":"Brand","name":"Nai Kala"}};
+      if(bb.price>0)bprod.offers={"@type":"Offer","priceCurrency":"INR","price":bb.price,"url":BASE+"/bundle/"+bid+"/"};
+      schema(bprod);
+      history.replaceState(null,"","/bundle/"+bid+"/#/bundle/"+bid);
+      window.route&&route();
+      setTimeout(function(){meta(bb.name+" | Nai Kala",bb.desc,"/bundle/"+bid+"/");schema(bprod)},700);
+      return;
+    }
     if(m[1]==="product"){
       var p=products().filter(function(x){return x.slug===slug})[0];
       if(!p){retry(tries);return}
@@ -9511,5 +9526,1146 @@ body:has(.nk-cookiebar) #bb{display:none!important}
   applyPath(0);
   addEventListener("popstate",function(){setTimeout(function(){applyPath(0)},30)});
 })();
+</script>
+<script>
+/* ===== Nai Kala bundles (2026-12-17, website part) =====
+   Settings key "bundles": [{id,nameEn,nameHi,price,on,img,
+   items:[{k:"marbles|ci|j",name,qty}]}]. Key absent -> the 3 default
+   bundles below; [] -> no bundles. A bundle whose item is missing,
+   deleted or hidden (A.del / A.itemHidden via isDelItem) auto-hides.
+   Cart line: {k:"bundle|<id>",name,price,qty,bundleId,
+   bundleItems:[{k,name,qty,price}]} (qty/price per bundle, snapshot).
+   cartPrice() already returns c.price for a 2-part key, so totals,
+   delivery (FREE at the shipFree threshold, fee below), coupon percent
+   and sale exclusion all follow the existing rules unchanged: the sale
+   machinery only ever looks at 3-part product keys. Bundles are retail
+   only; wholesale add/buy/checkout with a bundle is blocked. */
+(function(){
+"use strict";
+var DEFAULTS=[
+ {id:"shiv-parivar",nameEn:"Shiv Parivar Set",nameHi:"शिव परिवार सेट",price:869,on:true,img:"",
+  items:[{k:"marbles|3|4",name:"Kedarnath mandir",qty:1},
+         {k:"marbles|5|6",name:"shiv family",qty:1},
+         {k:"marbles|5|8",name:"shiv ling",qty:1}]},
+ {id:"puja-set",nameEn:"Puja Set",nameHi:"पूजा सेट",price:2219,on:true,img:"",
+  items:[{k:"marbles|3|3",name:"Pooja Chowki",qty:1},
+         {k:"marbles|0|0",name:"Lotus Diya",qty:2},
+         {k:"marbles|2|1",name:"agarbatti stand",qty:1}]},
+ {id:"gift-set",nameEn:"Gift Set",nameHi:"उपहार सेट",price:689,on:true,img:"",
+  items:[{k:"marbles|3|5",name:"Normal taj mahal — 3 inch, without design",qty:1},
+         {k:"marbles|0|0",name:"Lotus Diya",qty:1}]}
+];
+function L(en,hi){try{if(typeof nkBT==="function")return nkBT(en,hi)}catch(_){}return window.nkLang==="hi"?hi:en}
+function esc(s){return e(String(s==null?"":s))}
+function money(n){return R(Math.round(+n||0))}
+function toast(m){try{toast2(m)}catch(_){}}
+function rawBundles(){
+  var list;
+  try{
+    if(typeof A==="undefined"||!A)list=DEFAULTS;
+    else if(A.bundles===undefined)list=DEFAULTS;
+    else if(!Array.isArray(A.bundles))list=[];
+    else list=A.bundles;
+  }catch(_){list=DEFAULTS}
+  /* bundlesDeleted tombstones: effective bundles are the settings list
+     (or the defaults when the key is absent) minus the deleted ids. */
+  try{
+    var del=(typeof A!=="undefined"&&A&&Array.isArray(A.bundlesDeleted))?A.bundlesDeleted:[];
+    if(del.length){
+      var gone={};
+      del.forEach(function(id){gone[String(id)]=1});
+      list=list.filter(function(b){return !(b&&gone[String(b.id)])});
+    }
+  }catch(_){}
+  return list;
+}
+/* ---- Feature Studio / wholesale visibility / Nai AI launcher ----
+   featureStudio is config only, never code: every text is escaped,
+   links are https or internal #/ routes only, images data/https only.
+   Absent key = current behaviour exactly. wholesaleOn absent keeps the
+   current A.wh.on visibility; wholesaleOn===false hides wholesale. */
+function fsConfig(){
+  try{
+    var f=(typeof A!=="undefined"&&A)?A.featureStudio:null;
+    return (f&&typeof f==="object"&&!Array.isArray(f))?f:null;
+  }catch(_){return null}
+}
+function fsToggle(name){
+  var f=fsConfig();
+  if(!f||!f.toggles||typeof f.toggles!=="object")return true;
+  return f.toggles[name]!==false;
+}
+function fsText(v,max){return String(v==null?"":v).slice(0,max||300)}
+function fsLink(v){
+  var s=String(v||"").trim();
+  if(/^#[/][A-Za-z0-9/_-]*$/.test(s))return s;
+  try{return nkSafeHttps(s)}catch(_){return ""}
+}
+function fsImg(v){
+  try{return nkSafeImg(v||"")}catch(_){return ""}
+}
+function fsDate(v,end){
+  var s=String(v||"").trim();if(!s)return null;
+  if(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)){
+    var p=s.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]);
+    if(end)d=new Date(d.getTime()+86399999);
+    return d;
+  }
+  var t=Date.parse(s);
+  return isNaN(t)?null:new Date(t);
+}
+function fsBlockOn(b){
+  if(!b||typeof b!=="object")return false;
+  if(b.on===false||b.on===0||b.on==="0"||b.on==="false")return false;
+  var now=new Date(),from=fsDate(b.from,false),to=fsDate(b.to,true);
+  if(from&&now<from)return false;
+  if(to&&now>to)return false;
+  return true;
+}
+function fsBlockHTML(b){
+  var img=fsImg(b.img),link=fsLink(b.btnLink);
+  var btn=(link&&fsText(b.btnText,60).trim())
+    ?'<p><a class="abtn nk-fs-btn" href="'+esc(link)+'">'+esc(fsText(b.btnText,60))+'</a></p>':"";
+  return '<section class="nk-fs-block"><div class="nk-fs-in">'+
+    (img?'<div class="nk-fs-ph"><img src="'+esc(img)+'" alt="'+esc(fsText(b.title,160))+'" loading="lazy"></div>':"")+
+    '<div class="nk-fs-tx">'+
+    (fsText(b.title,160).trim()?'<h2>'+esc(fsText(b.title,160))+'</h2>':"")+
+    (fsText(b.text,1000).trim()?'<p>'+esc(fsText(b.text,1000))+'</p>':"")+
+    btn+'</div></div></section>';
+}
+function fsBlocks(placement){
+  var f=fsConfig();
+  if(!f||!Array.isArray(f.blocks))return "";
+  return f.blocks.filter(function(b){
+    return fsBlockOn(b)&&String(b.placement||"")===placement;
+  }).slice(0,10).map(fsBlockHTML).join("");
+}
+/* Code Blocks: published HTML/CSS/JS renders ONLY inside a sandboxed
+   iframe (allow-scripts; no same-origin, forms or top navigation),
+   with a strict CSP in the srcdoc. No eval in the main page, ever.
+   featureStudio.safeMode===true disables all code blocks. */
+function fsCodeList(placement){
+  var f=fsConfig();
+  if(!f||f.safeMode===true||!Array.isArray(f.codeBlocks))return [];
+  return f.codeBlocks.filter(function(b){
+    if(!b||typeof b!=="object")return false;
+    if(b.on!==true)return false; /* draft until published */
+    if(String(b.placement||"")!==placement)return false;
+    if(typeof b.code!=="string"||!b.code.trim()||b.code.length>200000)return false;
+    var sch=(b.schedule&&typeof b.schedule==="object")?b.schedule:{};
+    var now=new Date(),from=fsDate(sch.from||b.from,false),to=fsDate(sch.to||b.to,true);
+    if(from&&now<from)return false;
+    if(to&&now>to)return false;
+    return true;
+  }).slice(0,10);
+}
+function fsCodeDoc(b){
+  var id=/^[A-Za-z0-9_-]{1,60}$/.test(String(b.id||""))?String(b.id):"codeblock";
+  var reporter="<scr"+"ipt>(function(){var ID="+JSON.stringify(id)+";"+
+    "function r(){try{parent.postMessage({type:'nk-codeblock-height',id:ID,"+
+    "height:Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)},'*')}catch(e){}}"+
+    "addEventListener('load',r);addEventListener('resize',r);"+
+    "try{new MutationObserver(r).observe(document.documentElement,{childList:true,subtree:true,attributes:true})}catch(e){}"+
+    "setTimeout(r,50);setTimeout(r,300);setTimeout(r,1000);setInterval(r,2000);})();</scr"+"ipt>";
+  return '<!DOCTYPE html><html><head><meta charset="utf-8">'+
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'+
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https: data:; style-src \'unsafe-inline\' https:; script-src \'unsafe-inline\' https:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">'+
+    '<style>html,body{margin:0;padding:0}body{font-family:system-ui,sans-serif}img{max-width:100%}</style>'+
+    '</head><body>'+b.code+reporter+'</body></html>';
+}
+function fsCodeWrap(placement){
+  var list=fsCodeList(placement);
+  if(!list.length)return null;
+  var wrap=document.createElement("div");
+  wrap.setAttribute("data-nk-fs-code-placement",placement);
+  wrap.className="nk-fs-codewrap";
+  list.forEach(function(b){
+    var id=/^[A-Za-z0-9_-]{1,60}$/.test(String(b.id||""))?String(b.id):"codeblock";
+    var fr=document.createElement("iframe");
+    fr.className="nk-fs-codeframe";
+    fr.setAttribute("sandbox","allow-scripts");
+    fr.setAttribute("referrerpolicy","no-referrer");
+    fr.setAttribute("loading","eager");
+    fr.setAttribute("title",fsText(b.name,120)||"Nai Kala feature");
+    fr.setAttribute("data-nk-codeblock",id);
+    fr.style.height="120px";
+    fr.srcdoc=fsCodeDoc(b);
+    wrap.appendChild(fr);
+  });
+  return wrap;
+}
+function insertFsCodeBlocks(placement,mode){
+  try{
+    var app=document.getElementById("app");
+    if(!app)return;
+    app.querySelectorAll('[data-nk-fs-code-placement="'+placement+'"]')
+      .forEach(function(el){el.remove()});
+    var wrap=fsCodeWrap(placement);
+    if(!wrap)return;
+    if(mode==="top")app.insertBefore(wrap,app.firstChild);
+    else if(mode==="after-search"){
+      var search=app.querySelector(".nk-topsearch");
+      if(search&&search.parentNode)search.parentNode.insertBefore(wrap,search.nextSibling);
+      else app.insertBefore(wrap,app.firstChild);
+    }else if(mode==="after-collection"){
+      var col=app.querySelector("#collection");
+      if(col&&col.parentNode)col.parentNode.insertBefore(wrap,col.nextSibling);
+      else app.appendChild(wrap);
+    }else app.appendChild(wrap);
+  }catch(_){}
+}
+try{
+  addEventListener("message",function(ev){
+    try{
+      var d=ev.data;
+      if(!d||typeof d!=="object"||d.type!=="nk-codeblock-height")return;
+      var h=+d.height;
+      if(!isFinite(h))return;
+      h=Math.max(0,Math.min(2000,Math.round(h)));
+      document.querySelectorAll("iframe[data-nk-codeblock]").forEach(function(fr){
+        if(fr.contentWindow===ev.source&&
+           fr.getAttribute("data-nk-codeblock")===String(d.id||"")){
+          fr.style.height=h+"px";
+        }
+      });
+    }catch(_){}
+  });
+}catch(_){}
+function wholesaleOff(){
+  try{return typeof A!=="undefined"&&!!A&&A.wholesaleOn===false}catch(_){return false}
+}
+var fsSyncing=false;
+function hideWholesaleUI(){
+  if(!wholesaleOff())return;
+  try{
+    document.querySelectorAll("a,button").forEach(function(el){
+      var href=el.getAttribute("href")||"",oc=el.getAttribute("onclick")||"";
+      var tx=String(el.textContent||"").trim();
+      if(href.indexOf("#/wh-")===0||href==="#/wholesale"||
+         oc.indexOf("setTier('wholesaler')")>=0||oc.indexOf('setTier("wholesaler")')>=0||
+         tx==="Wholesale"||tx==="Wholesaler"||tx.indexOf("Wholesale (Active")===0){
+        el.style.display="none";
+        el.setAttribute("data-nk-wh-hidden","1");
+      }
+    });
+  }catch(_){}
+}
+function brandNaiAi(){
+  /* Launcher photo from first load: brand immediately (not only after
+     the first open), eager image, and never hidden by the cookie bar. */
+  try{
+    var bot=document.getElementById("bot"),bb=document.getElementById("bb");
+    if(!fsToggle("naiAi")){
+      document.body.classList.add("nk-fs-nai-off");
+      if(bot){bot.style.display="none";bot.setAttribute("data-nk-fs-hidden","1")}
+      return;
+    }
+    document.body.classList.remove("nk-fs-nai-off");
+    if(bot&&bot.getAttribute("data-nk-fs-hidden")){
+      bot.style.display="";bot.removeAttribute("data-nk-fs-hidden");
+    }
+    var src="";
+    try{
+      if(typeof NK_FB2_LOGO==="string"){
+        var m=NK_FB2_LOGO.match(/src="([^"]+)"/);
+        if(m&&m[1])src=m[1];
+      }
+    }catch(_){}
+    if(src){
+      try{var pre=new Image();pre.src=src;if(pre.decode)pre.decode().catch(function(){})}catch(_){}
+      if(bb&&!bb.querySelector("img.nk-bot-fab-img")){
+        bb.innerHTML='<img class="nk-bot-fab-img" src="'+esc(src)+
+          '" alt="Nai AI" loading="eager" fetchpriority="high" decoding="sync">';
+      }
+      var t=document.querySelector("#bp .bh2-t");
+      if(t&&!t.querySelector("img.nk-bot-avatar")){
+        t.insertAdjacentHTML("afterbegin",
+          '<img class="nk-bot-avatar" src="'+esc(src)+
+          '" alt="Nai AI" loading="eager" fetchpriority="high" decoding="sync">');
+      }
+    }
+    if(bb){
+      bb.classList.remove("nk-bb-yield");
+      if(bb.style.display==="none"&&!(document.getElementById("bp")&&
+         document.getElementById("bp").style.display!=="none")){
+        bb.style.display="grid";
+      }
+      bb.style.visibility="visible";bb.style.opacity="1";
+    }
+  }catch(_){}
+}
+function syncStudio(){
+  if(fsSyncing)return;
+  fsSyncing=true;
+  try{
+    var f=fsConfig();
+    /* announcement bar (above the existing top strip) */
+    var oldAnn=document.getElementById("nkFsAnn");
+    if(oldAnn)oldAnn.remove();
+    var ann=f&&f.announcement;
+    if(ann&&typeof ann==="object"&&ann.on===true&&fsText(ann.text,300).trim()){
+      var link=fsLink(ann.link);
+      var bar=document.createElement("div");
+      bar.id="nkFsAnn";bar.className="nk-fs-ann";
+      bar.innerHTML=link
+        ?'<a href="'+esc(link)+'">'+esc(fsText(ann.text,300))+'</a>'
+        :'<span>'+esc(fsText(ann.text,300))+'</span>';
+      var anchor=document.querySelector(".ann")||document.querySelector("header.top");
+      if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(bar,anchor);
+      else document.body.insertBefore(bar,document.body.firstChild);
+    }
+    /* footer blocks */
+    var oldFoot=document.getElementById("nkFsFooter");
+    if(oldFoot)oldFoot.remove();
+    var footHTML=fsBlocks("footer");
+    var footCode=fsCodeWrap("footer");
+    if(footHTML||footCode){
+      var foot=document.querySelector("footer");
+      var wrap=document.createElement("div");
+      wrap.id="nkFsFooter";wrap.innerHTML=footHTML;
+      if(footCode)wrap.appendChild(footCode);
+      if(foot&&foot.parentNode)foot.parentNode.insertBefore(wrap,foot);
+      else document.body.appendChild(wrap);
+    }
+    /* gift settings from Admin may lack force/size: category cards must
+       never crash on a new Admin-added category because of that. */
+    try{
+      if(A.gift&&typeof A.gift==="object"){
+        if(!A.gift.force||typeof A.gift.force!=="object")A.gift.force={};
+        if(!A.gift.size||typeof A.gift.size!=="object")A.gift.size={};
+        if(!Array.isArray(A.gift.sizes))A.gift.sizes=[];
+      }
+    }catch(_){}
+    /* wholesale visibility: wholesaleOn absent = ON (server contract) */
+    if(!wholesaleOff()){
+      try{
+        if(A.wh&&A.wh.on!==true){A.wh.on=true;try{buildMenu()}catch(_){}}
+      }catch(_){}
+    }
+    if(wholesaleOff()){
+      var active=false;
+      try{active=typeof activeTier==="function"&&activeTier()==="wholesaler"}catch(_){}
+      if(active){
+        try{window.setTier("customer")}catch(_){}
+      }
+      hideWholesaleUI();
+    }
+    brandNaiAi();
+  }catch(_){}
+  fsSyncing=false;
+}
+function insertFsBlocks(placement,mode){
+  try{
+    var app=document.getElementById("app");
+    if(!app)return;
+    var old=app.querySelectorAll('[data-nk-fs-placement="'+placement+'"]');
+    old.forEach(function(el){el.remove()});
+    var html=fsBlocks(placement);
+    if(!html)return;
+    var wrap=document.createElement("div");
+    wrap.setAttribute("data-nk-fs-placement",placement);
+    wrap.innerHTML=html;
+    if(mode==="top")app.insertBefore(wrap,app.firstChild);
+    else if(mode==="after-search"){
+      var search=app.querySelector(".nk-topsearch");
+      if(search&&search.parentNode)search.parentNode.insertBefore(wrap,search.nextSibling);
+      else app.insertBefore(wrap,app.firstChild);
+    }else if(mode==="after-collection"){
+      var col=app.querySelector("#collection");
+      if(col&&col.parentNode)col.parentNode.insertBefore(wrap,col.nextSibling);
+      else app.appendChild(wrap);
+    }else app.appendChild(wrap);
+  }catch(_){}
+}
+function normName(s){return String(s||"").trim().toLowerCase().replace(/ +/g," ")}
+var SIZE_WORDS={inch:1,inches:1,cm:1,mm:1,ft:1,feet:1,design:1,without:1,with:1,led:1,light:1,lights:1,decoration:1,decorative:1,normal:1,mini:1,pc:1,pcs:1,set:1,of:1};
+function nameMatches(x,ci,j,snap){
+  var n=normName(snap);if(!n)return true;
+  var base=normName(x&&x.name);
+  if(n===base)return true;
+  try{if(n===normName(nkItemDisplayName("marbles",ci,j,x)))return true}catch(_){}
+  if(base&&n.indexOf(base+" ")===0){
+    var rest=n.slice(base.length+1).split(" ");
+    var ok=rest.length>0&&rest.every(function(w){return SIZE_WORDS[w]||/^[0-9]+([.][0-9]+)?$/.test(w)});
+    if(ok)return true;
+  }
+  return false;
+}
+function findByName(snap){
+  var exact=[],prefix=[];
+  try{
+    catsOf("marbles").forEach(function(c,ci){
+      (c.items||[]).forEach(function(x,j){
+        if(isDelItem("marbles",ci,j))return;
+        var n=normName(snap);
+        var disp="";try{disp=normName(nkItemDisplayName("marbles",ci,j,x))}catch(_){}
+        if(n===normName(x.name)||(disp&&n===disp))exact.push({ci:ci,j:j,x:x});
+        else if(nameMatches(x,ci,j,snap))prefix.push({ci:ci,j:j,x:x});
+      });
+    });
+  }catch(_){}
+  if(exact.length===1)return exact[0];
+  if(exact.length>1)return null;
+  if(prefix.length===1)return prefix[0];
+  return null;
+}
+function resolveItem(it){
+  if(!it||typeof it!=="object")return null;
+  var qty=Math.floor(+it.qty||0);
+  if(qty<1||qty>99)return null;
+  var snap=String(it.name||"");
+  var p=String(it.k||"").split("|");
+  var cand=null;
+  if(p.length===3&&p[0]==="marbles"){
+    var ci=+p[1],j=+p[2];
+    try{
+      var c=catsOf("marbles")[ci],x=c&&(c.items||[])[j];
+      if(x&&!isDelItem("marbles",ci,j))cand={ci:ci,j:j,x:x};
+    }catch(_){}
+    if(cand&&nameMatches(cand.x,cand.ci,cand.j,snap))return finish(cand,qty);
+    if(cand&&!snap)return finish(cand,qty);
+    /* k points at a different/deleted design (catalogue shifted):
+       fall back to the exact name snapshot, never pack the wrong item. */
+    var byName=findByName(snap);
+    return byName?finish(byName,qty):null;
+  }
+  var f=findByName(snap);
+  return f?finish(f,qty):null;
+}
+function finish(f,qty){
+  var price=0;
+  try{price=+retailPrice("marbles",f.ci,f.j)||0}catch(_){}
+  var disp="";
+  try{disp=nkItemDisplayName("marbles",f.ci,f.j,f.x)}catch(_){}
+  return {k:"marbles|"+f.ci+"|"+f.j,ci:f.ci,j:f.j,x:f.x,qty:qty,price:price,
+          name:String(disp||f.x.name||"").trim()};
+}
+function resolveBundle(b){
+  try{
+    if(!b||typeof b!=="object")return null;
+    var id=String(b.id||"");
+    if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))return null;
+    if(b.on===false||b.on===0||b.on==="0"||b.on==="false")return null;
+    var price=Math.round(+b.price||0);
+    if(!(price>0))return null;
+    if(!Array.isArray(b.items)||!b.items.length||b.items.length>20)return null;
+    var items=[],separate=0;
+    for(var i=0;i<b.items.length;i++){
+      var r=resolveItem(b.items[i]);
+      if(!r)return null;
+      items.push(r);separate+=r.price*r.qty;
+    }
+    var img="";
+    try{img=nkSafeImg(b.img||"")}catch(_){}
+    return {id:id,nameEn:String(b.nameEn||"").trim(),nameHi:String(b.nameHi||"").trim(),
+            price:price,img:img,items:items,separate:separate,saving:separate-price};
+  }catch(_){return null}
+}
+function visibleBundles(){
+  var out=[],seen={};
+  rawBundles().forEach(function(b){
+    var r=resolveBundle(b);
+    if(r&&!seen[r.id]){seen[r.id]=1;out.push(r)}
+  });
+  return out;
+}
+function bundleById(id){
+  var list=visibleBundles();
+  for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];
+  return null;
+}
+function dispName(b){return L(b.nameEn||b.nameHi,b.nameHi||b.nameEn)}
+function subName(b){var a=dispName(b),o=(a===b.nameEn)?b.nameHi:b.nameEn;return o&&o!==a?o:""}
+function deliveryNote(price){
+  var free=400,fee=80;
+  try{free=shipFree();fee=shipFee()}catch(_){}
+  if(price>=free)return L("FREE delivery on orders of "+money(free)+" or more",
+                           money(free)+" या अधिक के ऑर्डर पर डिलीवरी मुफ़्त");
+  return L("Delivery "+money(fee)+" below "+money(free)+"; FREE at "+money(free)+"+ (cart total decides)",
+           money(free)+" से नीचे डिलीवरी "+money(fee)+"; "+money(free)+"+ पर मुफ़्त (कार्ट कुल से तय होगा)");
+}
+function photoHTML(src,alt,cls){
+  var s="";try{s=nkSafeImg(src||"")}catch(_){}
+  if(s)return '<div class="'+cls+'"><img src="'+esc(s)+'" alt="'+esc(alt)+'" loading="lazy"></div>';
+  return '<div class="'+cls+' nk-bundle-nophoto"><span>'+esc(alt)+'</span><small>'+
+    L("Photo not available","फ़ोटो उपलब्ध नहीं है")+'</small></div>';
+}
+function cardHTML(b){
+  var photos;
+  if(b.img){
+    photos='<div class="nk-bundle-photos one">'+photoHTML(b.img,dispName(b),"nk-bundle-ph")+'</div>';
+  }else{
+    photos='<div class="nk-bundle-photos">'+b.items.map(function(it){
+      return '<figure>'+photoHTML(it.x.img,it.name,"nk-bundle-ph")+
+        '<figcaption>'+esc(it.name)+(it.qty>1?" × "+it.qty:"")+'</figcaption></figure>';
+    }).join("")+'</div>';
+  }
+  var save=b.saving>0?'<span class="nk-bundle-save">'+
+    L("Save ","बचत ")+money(b.saving)+'</span>':"";
+  var sep=b.separate>b.price?'<s>'+money(b.separate)+'</s> ':"";
+  return '<article class="nk-bundle-card">'+photos+
+    '<h3>'+esc(dispName(b))+(subName(b)?' <small>'+esc(subName(b))+'</small>':"")+'</h3>'+
+    '<p class="nk-bundle-items">'+b.items.map(function(it){
+      return esc(it.name)+(it.qty>1?" × "+it.qty:"")}).join(" + ")+'</p>'+
+    '<p class="nk-bundle-price">'+sep+'<b>'+money(b.price)+'</b>'+save+'</p>'+
+    '<p class="nk-bundle-del">'+esc(deliveryNote(b.price))+'</p>'+
+    '<div class="nk-bundle-acts"><a class="abtn nk-bundle-view" href="#/bundle/'+esc(b.id)+'">'+
+      L("View Bundle","बंडल देखें")+'</a>'+
+    '<button type="button" class="abtn" onclick="nkBundleAdd(\''+esc(b.id)+'\')">'+
+      L("Add to Cart","कार्ट में डालें")+'</button></div></article>';
+}
+function sectionHTML(){
+  if(!fsToggle("bundles"))return "";
+  var list=visibleBundles();
+  if(!list.length)return "";
+  return '<section class="nk-bundle-sec" id="nkBundles"><div class="nk-bundle-in">'+
+    '<div class="nk-bundle-head"><h2>'+L("Bundle Sets","बंडल सेट")+'</h2><p>'+
+    L("Complete sets in one tap. Every design is also available separately.",
+      "पूरे सेट एक ही टैप में। हर डिज़ाइन अलग से भी उपलब्ध है।")+'</p></div>'+
+    '<div class="nk-bundle-grid">'+list.map(cardHTML).join("")+'</div></div></section>';
+}
+function appendSection(){
+  try{
+    var app=document.getElementById("app");
+    if(!app||document.getElementById("nkBundles"))return;
+    var html=sectionHTML();
+    if(html)app.insertAdjacentHTML("beforeend",html);
+  }catch(_){}
+}
+function detailHTML(b){
+  var photos;
+  if(b.img){
+    photos='<div class="nk-bundle-photos one big">'+photoHTML(b.img,dispName(b),"nk-bundle-ph")+'</div>';
+  }else{
+    photos='<div class="nk-bundle-photos big">'+b.items.map(function(it){
+      return '<figure>'+photoHTML(it.x.img,it.name,"nk-bundle-ph")+
+        '<figcaption>'+esc(it.name)+(it.qty>1?" × "+it.qty:"")+'</figcaption></figure>';
+    }).join("")+'</div>';
+  }
+  var rows=b.items.map(function(it){
+    var cat="";
+    try{cat=String((catsOf("marbles")[it.ci]||{}).name||"").trim()}catch(_){}
+    return '<div class="nk-bundle-row">'+photoHTML(it.x.img,it.name,"nk-bundle-thumb")+
+      '<div class="nk-bundle-rowtx"><b>'+esc(it.name)+'</b>'+
+      '<small>'+esc(cat)+(cat?" · ":"")+L("Qty ","मात्रा ")+it.qty+'</small>'+
+      '<span class="nk-bundle-single"><a href="#/c/marbles/'+it.ci+'/'+it.j+'">'+
+        L("Buy separately","अलग से खरीदें")+'</a>'+
+      ' <button type="button" class="abtn s" onclick="addCart(\'marbles\','+it.ci+','+it.j+')">'+
+        L("Add single","एक डालें")+'</button></span></div>'+
+      '<div class="nk-bundle-rowpr"><b>'+money(it.price*it.qty)+'</b>'+
+      (it.qty>1?'<small>'+money(it.price)+' × '+it.qty+'</small>':"")+'</div></div>';
+  }).join("");
+  var pct=b.separate>0&&b.saving>0?Math.round(b.saving*1000/b.separate)/10:0;
+  return '<div class="crumb"><a href="#/">Home</a> / <a href="#/s/marbles">Marbles</a> / '+
+    '<a href="#/bundles">'+L("Bundles","बंडल")+'</a> / '+esc(dispName(b))+'</div>'+
+    '<section class="nk-bundle-detail"><div class="nk-bundle-in">'+photos+
+    '<h2>'+esc(dispName(b))+(subName(b)?' <small>'+esc(subName(b))+'</small>':"")+'</h2>'+
+    rows+
+    '<div class="nk-bundle-tot"><span>'+L("Bought separately","अलग-अलग खरीदने पर")+
+      '</span><s>'+money(b.separate)+'</s></div>'+
+    (b.saving>0?'<div class="nk-bundle-tot save"><span>'+L("Bundle saving","बंडल बचत")+
+      '</span><b>− '+money(b.saving)+(pct?" ("+pct+"%)":"")+'</b></div>':"")+
+    '<div class="nk-bundle-tot big"><span>'+L("Bundle price","बंडल दाम")+
+      '</span><b>'+money(b.price)+'</b></div>'+
+    '<p class="nk-bundle-del">'+esc(deliveryNote(b.price))+'</p>'+
+    '<p class="nk-bundle-note">'+
+      L("Bundle price is fixed; a sale discount does not apply to it. A coupon code, if you have one, applies in the cart.",
+        "बंडल दाम तय है; इस पर सेल छूट नहीं लगती। कूपन कोड हो तो वह कार्ट में लगेगा।")+'</p>'+
+    '<div class="nk-bundle-acts big">'+
+    '<button type="button" class="abtn nk-bundle-add" onclick="nkBundleAdd(\''+esc(b.id)+'\')">'+
+      L("Add Bundle to Cart","पूरा बंडल कार्ट में डालें")+'</button>'+
+    '<button type="button" class="abtn nk-buy" onclick="nkBundleAdd(\''+esc(b.id)+'\',true)">'+
+      L("Buy Now","अभी खरीदें")+'</button></div>'+
+    '<p class="nk-bundle-note">'+
+      L("Every design in this bundle can also be bought separately from the list above.",
+        "इस बंडल की हर डिज़ाइन ऊपर की सूची से अलग से भी खरीदी जा सकती है।")+'</p>'+
+    '</div></section>';
+}
+function bundleView(id){
+  try{body("inner")}catch(_){}
+  var b=bundleById(id),app=document.getElementById("app");
+  if(!app)return;
+  if(!b){
+    app.innerHTML='<div class="crumb"><a href="#/">Home</a> / '+L("Bundle","बंडल")+'</div>'+
+      '<section class="nk-bundle-detail"><div class="nk-bundle-in"><h2>'+
+      L("This bundle is not available right now","यह बंडल अभी उपलब्ध नहीं है")+'</h2><p>'+
+      L("It may have been changed or removed. The marble designs are still here.",
+        "यह बदला या हटाया गया हो सकता है। संगमरमर डिज़ाइन अभी भी यहाँ हैं।")+
+      '</p><p><a class="abtn" href="#/bundles">'+L("See bundles","बंडल देखें")+
+      '</a> <a class="abtn s" href="#/s/marbles">'+L("See marble designs","डिज़ाइन देखें")+
+      '</a></p></div></section>';
+    document.title=L("Bundle not available","बंडल उपलब्ध नहीं")+" | Nai Kala";
+    window.scrollTo(0,0);return;
+  }
+  app.innerHTML=detailHTML(b);
+  document.title=dispName(b)+" | Nai Kala";
+  window.scrollTo(0,0);
+}
+function bundlesView(){
+  try{body("inner")}catch(_){}
+  var app=document.getElementById("app");
+  if(!app)return;
+  var html=sectionHTML();
+  app.innerHTML='<div class="crumb"><a href="#/">Home</a> / '+L("Bundles","बंडल")+'</div>'+
+    (html||'<section class="nk-bundle-detail"><div class="nk-bundle-in"><h2>'+
+      L("No bundles right now","अभी कोई बंडल नहीं है")+'</h2><p>'+
+      '<a class="abtn" href="#/s/marbles">'+L("See marble designs","डिज़ाइन देखें")+
+      '</a></p></div></section>');
+  document.title=L("Bundle Sets","बंडल सेट")+" | Nai Kala";
+  window.scrollTo(0,0);
+}
+window.nkBundleAdd=function(id,buy){
+  var b=bundleById(String(id||""));
+  if(!b){toast(L("This bundle is not available right now.","यह बंडल अभी उपलब्ध नहीं है।"));return false}
+  try{
+    if(typeof whOn==="function"&&whOn()){
+      toast(L("Bundles are for retail orders only. Please leave wholesale mode to buy this bundle.",
+              "बंडल केवल रिटेल ऑर्डर के लिए हैं। यह बंडल खरीदने के लिए होलसेल मोड से बाहर आएँ।"));
+      return false;
+    }
+  }catch(_){}
+  for(var i=0;i<b.items.length;i++){
+    var it=b.items[i];
+    try{
+      if(typeof nkOOS==="function"&&nkOOS("marbles",it.ci,it.j)){
+        toast(L("Out of stock: ","स्टॉक में नहीं है: ")+it.name);return false;
+      }
+    }catch(_){}
+  }
+  var snapshot=b.items.map(function(x){
+    return {k:x.k,name:x.name,qty:x.qty,price:x.price};
+  });
+  var k="bundle|"+b.id;
+  var f=null;
+  (A.cart||[]).forEach(function(c){if(c.k===k)f=c});
+  if(f){
+    if(!buy)f.qty=(+f.qty||1)+1;
+    f.name=b.nameEn||b.nameHi;f.price=b.price;f.bundleId=b.id;f.bundleItems=snapshot;
+  }else{
+    A.cart.push({k:k,name:b.nameEn||b.nameHi,price:b.price,qty:1,
+                 bundleId:b.id,bundleItems:snapshot});
+  }
+  try{save()}catch(_){}
+  try{badge()}catch(_){}
+  try{if(typeof cartBadge==="function")cartBadge()}catch(_){}
+  toast(L("Bundle added to cart: ","बंडल कार्ट में डल गया: ")+dispName(b));
+  if(buy)location.hash="#/cart";
+  return true;
+};
+window.nkBundleSeo=function(id){
+  var b=bundleById(String(id||""));
+  if(!b)return null;
+  return {name:b.nameEn||b.nameHi,price:b.price,
+    desc:(b.nameEn||b.nameHi)+" — "+b.items.map(function(it){
+      return it.name+(it.qty>1?" x"+it.qty:"")}).join(", ")+
+      ". Handcrafted white marble set by Nai Kala. FREE delivery on orders of ₹400 or more, ₹80 below that."};
+};
+window.nkBundlesVisible=visibleBundles;
+
+/* ---- packing lines (cart / summary / bill / invoice) ---- */
+function lineItems(c){
+  if(!c||!Array.isArray(c.bundleItems)||!c.bundleItems.length)return null;
+  if(String(c.k||"").split("|")[0]!=="bundle"&&!c.bundleId)return null;
+  return c.bundleItems.filter(function(x){return x&&x.name});
+}
+function lineSeparate(c){
+  var items=lineItems(c);if(!items)return 0;
+  return items.reduce(function(a,x){return a+(+x.price||0)*(+x.qty||1)},0);
+}
+function packingRowsHTML(c,cls){
+  var items=lineItems(c);if(!items)return "";
+  var qty=+c.qty||1,sep=lineSeparate(c),save=(sep-(+c.price||0))*qty;
+  var h=items.map(function(x){
+    return '<div class="'+cls+'"><span>↳ '+L("Packing: ","पैकिंग: ")+esc(x.name)+
+      ' <small>× '+((+x.qty||1)*qty)+'</small></span><span>'+money(x.price)+
+      L(" each"," प्रति")+'</span></div>';
+  }).join("");
+  if(save>0)h+='<div class="'+cls+' nk-bundle-packsave"><span>↳ '+
+    L("Bundle saving (separate total ","बंडल बचत (अलग कुल ")+money(sep*qty)+
+    ')</span><b>− '+money(save)+'</b></div>';
+  return h;
+}
+function cartHasBundle(){
+  return (A.cart||[]).some(function(c){return !!lineItems(c)});
+}
+function wholesaleBundleBlocked(){
+  try{return typeof whOn==="function"&&whOn()&&cartHasBundle()}catch(_){return false}
+}
+function blockMsg(){
+  toast(L("Bundles are for retail orders only. Please remove the bundle or leave wholesale mode to check out.",
+          "बंडल केवल रिटेल ऑर्डर के लिए हैं। चेकआउट के लिए बंडल हटाएँ या होलसेल मोड से बाहर आएँ।"));
+}
+
+/* ---- search ---- */
+function bundleHay(b){
+  return (b.nameEn+" "+b.nameHi)+" | "+
+    b.items.map(function(it){return it.name}).join(" ")+" bundle set";
+}
+function searchHits(q){
+  if(!fsToggle("bundles"))return [];
+  q=String(q||"").trim();if(!q)return [];
+  return visibleBundles().filter(function(b){
+    try{return typeof nkSearchScore==="function"&&nkSearchScore(q,bundleHay(b))>=0}
+    catch(_){return false}
+  });
+}
+function searchHTML(q){
+  var hits=searchHits(q);
+  if(!hits.length)return "";
+  return '<section class="nk-bundle-sec nk-bundle-search" id="nkBundleSearch">'+
+    '<div class="nk-bundle-in"><div class="nk-bundle-head"><h2>'+
+    L("Bundle Sets","बंडल सेट")+'</h2></div><div class="nk-bundle-grid">'+
+    hits.map(cardHTML).join("")+'</div></div></section>';
+}
+
+/* ---- CSS ---- */
+try{
+  var css=document.createElement("style");css.id="nkBundleCss";
+  css.textContent=[
+  ".nk-bundle-sec{padding:8px 14px 26px}",
+  ".nk-bundle-in{max-width:1180px;margin:0 auto}",
+  ".nk-bundle-head h2{font-family:var(--nk-serif,Georgia,serif);font-weight:600;color:#7a1f1f;margin:18px 0 4px;font-size:clamp(24px,4vw,34px)}",
+  ".nk-bundle-head p{color:#7c6a55;margin:0 0 14px}",
+  ".nk-bundle-grid{display:grid;grid-template-columns:1fr;gap:16px}",
+  "@media(min-width:700px){.nk-bundle-grid{grid-template-columns:repeat(2,1fr)}}",
+  "@media(min-width:1024px){.nk-bundle-grid{grid-template-columns:repeat(3,1fr)}}",
+  ".nk-bundle-card{background:#fff;border:1.5px solid #ecd9c3;border-radius:16px;padding:14px;box-shadow:0 8px 22px rgba(90,10,10,.07);display:flex;flex-direction:column}",
+  ".nk-bundle-photos{display:flex;gap:8px}",
+  ".nk-bundle-photos figure{flex:1;margin:0;text-align:center;min-width:0}",
+  ".nk-bundle-photos figcaption{font-size:11px;color:#7a5a44;margin-top:4px;line-height:1.3}",
+  ".nk-bundle-ph{background:#faf3e7;border-radius:10px;height:96px;display:grid;place-items:center;overflow:hidden}",
+  ".nk-bundle-ph img{width:100%;height:100%;object-fit:contain;display:block}",
+  ".nk-bundle-photos.big .nk-bundle-ph{height:150px}",
+  ".nk-bundle-photos.one .nk-bundle-ph{height:170px;width:100%}",
+  ".nk-bundle-nophoto{color:#7a5a44;font-size:12px;padding:8px;text-align:center}",
+  ".nk-bundle-nophoto small{display:block}",
+  ".nk-bundle-card h3{margin:12px 0 2px;color:#2b1a12;font-size:18px}",
+  ".nk-bundle-card h3 small,.nk-bundle-detail h2 small{color:#9c1c2e;font-size:13px;font-weight:600}",
+  ".nk-bundle-items{color:#7a5a44;font-size:13px;margin:2px 0 8px;line-height:1.5}",
+  ".nk-bundle-price{margin:0 0 4px}.nk-bundle-price s{color:#a08b78}",
+  ".nk-bundle-price b{font-size:21px;color:#6d0f1b}",
+  ".nk-bundle-save{background:#e7f4e4;color:#256b2e;font-size:12px;font-weight:700;border-radius:20px;padding:3px 10px;margin-left:8px;white-space:nowrap}",
+  ".nk-bundle-del{color:#256b2e;font-size:12.5px;font-weight:700;margin:2px 0 12px}",
+  ".nk-bundle-acts{display:flex;gap:10px;margin-top:auto;flex-wrap:wrap}",
+  ".nk-bundle-acts .abtn{flex:1;text-align:center;text-decoration:none;min-height:46px;display:inline-flex;align-items:center;justify-content:center}",
+  ".nk-bundle-view{background:#fff;color:#7a1f1f;border:1.5px solid #7a1f1f}",
+  ".nk-bundle-detail{padding:8px 14px 30px}",
+  ".nk-bundle-detail h2{color:#6d0f1b;font-size:clamp(24px,5vw,34px);margin:16px 0 8px}",
+  ".nk-bundle-row{display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid #f0e2cf}",
+  ".nk-bundle-thumb{width:62px;height:62px;flex:none;background:#faf3e7;border-radius:10px;display:grid;place-items:center;overflow:hidden}",
+  ".nk-bundle-thumb img{width:100%;height:100%;object-fit:contain;display:block}",
+  ".nk-bundle-rowtx{flex:1;min-width:0}.nk-bundle-rowtx b{display:block}",
+  ".nk-bundle-rowtx small{color:#7a5a44;display:block;margin:2px 0 5px}",
+  ".nk-bundle-single a{color:#7a1f1f;font-weight:700;font-size:13px}",
+  ".nk-bundle-rowpr{text-align:right;font-weight:700}.nk-bundle-rowpr small{display:block;color:#a08b78;font-weight:400}",
+  ".nk-bundle-tot{display:flex;justify-content:space-between;gap:14px;padding:6px 0;font-size:15px}",
+  ".nk-bundle-tot.save{color:#256b2e;font-weight:700}",
+  ".nk-bundle-tot.big{border-top:2px solid #ecd9c3;margin-top:6px;padding-top:12px;font-size:19px;font-weight:800;color:#6d0f1b}",
+  ".nk-bundle-note{color:#7c6a55;font-size:13px;line-height:1.55}",
+  ".nk-bundle-acts.big{margin:14px 0}",
+  ".nk-bundle-cartpack{border:1.5px dashed #d9c39a;border-radius:12px;padding:10px 12px;margin:0 0 12px;background:#fffaf0}",
+  ".nk-bundle-packrow{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:3px 0;color:#5a4632}",
+  ".nk-bundle-packsave{color:#256b2e;font-weight:700}",
+  ".nk-bundle-flag{border:1.5px solid #c0503c;background:#fdf0ec;color:#7a1f1f;border-radius:12px;padding:12px 14px;margin:12px 0;font-weight:600;line-height:1.5}",
+  ".nk-bundle-sug{display:inline-block;margin:4px 6px 4px 0;padding:8px 12px;border:1.5px solid #7a1f1f;border-radius:999px;color:#7a1f1f;background:#fff8ec;text-decoration:none;font-weight:700;font-size:13px}",
+  ".nk-cart-ph img{object-fit:contain!important}",
+  "html body:has(.nk-cookiebar) #bot #bb{display:grid!important;visibility:visible!important}",
+  "html body:has(.nk-cookiebar) #bot{bottom:176px!important}",
+  "body.nk-fs-nai-off #bot{display:none!important}",
+  "body:not(.nk-fs-nai-off) #bot #bb{visibility:visible!important}",
+  "#bb img.nk-bot-fab-img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}",
+  ".nk-fs-ann{background:linear-gradient(90deg,#5a0a0a,#8b2b2b);color:#fff8e6;text-align:center;padding:10px 14px;font-weight:700;font-size:14px;line-height:1.45}",
+  ".nk-fs-ann a{color:#fff8e6;text-decoration:underline}",
+  ".nk-fs-block{padding:14px}",
+  ".nk-fs-in{max-width:1180px;margin:0 auto;background:#fff;border:1.5px solid #ecd9c3;border-radius:16px;padding:16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;box-shadow:0 8px 22px rgba(90,10,10,.07)}",
+  ".nk-fs-ph{background:#faf3e7;border-radius:12px;overflow:hidden;flex:0 1 320px}",
+  ".nk-fs-ph img{width:100%;max-height:240px;object-fit:contain;display:block}",
+  ".nk-fs-tx{flex:1 1 240px;min-width:0}",
+  ".nk-fs-tx h2{color:#6d0f1b;margin:0 0 6px;font-size:clamp(20px,4vw,28px)}",
+  ".nk-fs-tx p{color:#5a4632;line-height:1.6;margin:0 0 10px;white-space:pre-line}",
+  ".nk-fs-btn{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}",
+  ".nk-fs-codewrap{max-width:1180px;margin:0 auto;padding:8px 14px}",
+  ".nk-fs-codeframe{width:100%;border:0;display:block;background:transparent}"
+  ].join(String.fromCharCode(10));
+  document.head.appendChild(css);
+}catch(_){}
+
+/* ---- wrappers over the final stacked definitions ---- */
+try{
+  var oldRoute=window.route;
+  window.route=function(){
+    var p=(location.hash||"#/").split("/");
+    if(wholesaleOff()&&(p[1]==="wh-login"||p[1]==="wh-docs"||p[1]==="wholesale")){
+      location.hash="#/";syncStudio();return;
+    }
+    if(!fsToggle("gift")&&p[1]==="gift"){location.hash="#/";syncStudio();return}
+    if(!fsToggle("naiAi")&&(p[1]==="nai-ai"||p[1]==="bandhu"||(p[1]==="s"&&p[2]==="nai-ai"))){
+      location.hash="#/";syncStudio();return;
+    }
+    if(p[1]==="bundle"){bundleView(decodeURIComponent(p[2]||""));syncStudio();return}
+    if(p[1]==="bundles"){bundlesView();syncStudio();return}
+    var r=oldRoute?oldRoute.apply(this,arguments):undefined;
+    syncStudio();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldHome=window.home;
+  if(typeof oldHome==="function")window.home=function(){
+    var r=oldHome.apply(this,arguments);
+    var p=(location.hash||"#/").split("/");
+    if(!p[1]||p[1]==="collection"){
+      insertFsBlocks("home-top","top");
+      insertFsCodeBlocks("home-top","top");
+      insertFsBlocks("home-mid","after-collection");
+      insertFsCodeBlocks("home-mid","after-collection");
+      appendSection();
+      insertFsCodeBlocks("custom","bottom");
+    }
+    syncStudio();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldSec=window.sec;
+  if(typeof oldSec==="function")window.sec=function(id){
+    var r=oldSec.apply(this,arguments);
+    if(id==="marbles"){
+      insertFsBlocks("marbles-top","after-search");
+      insertFsCodeBlocks("marbles-top","after-search");
+      appendSection();
+      insertFsCodeBlocks("custom","bottom");
+    }
+    syncStudio();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldBuildMenu=window.buildMenu;
+  if(typeof oldBuildMenu==="function")window.buildMenu=function(){
+    var r=oldBuildMenu.apply(this,arguments);
+    hideWholesaleUI();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldSetTier=window.setTier;
+  if(typeof oldSetTier==="function")window.setTier=function(t){
+    if(t==="wholesaler"&&wholesaleOff()){
+      toast(L("Wholesale is not available right now.","होलसेल अभी उपलब्ध नहीं है।"));
+      return;
+    }
+    var r=oldSetTier.apply(this,arguments);
+    hideWholesaleUI();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldGift=window.nkGiftSectionHTML;
+  if(typeof oldGift==="function")window.nkGiftSectionHTML=function(){
+    if(!fsToggle("gift"))return "";
+    return oldGift.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldCat=window.cat;
+  if(typeof oldCat==="function")window.cat=function(s,ci,ii){
+    var r=oldCat.apply(this,arguments);
+    insertFsCodeBlocks("category-top","after-search");
+    insertFsCodeBlocks("custom","bottom");
+    syncStudio();
+    return r;
+  };
+}catch(_){}
+try{
+  var oldCartView=window.cartView;
+  if(typeof oldCartView==="function")window.cartView=function(){
+    var r=oldCartView.apply(this,arguments);
+    insertFsCodeBlocks("cart-top","top");
+    try{
+      var rows=document.querySelectorAll("#app .nk-cart-r");
+      (A.cart||[]).forEach(function(c,i){
+        if(!lineItems(c)||!rows[i])return;
+        var b=bundleById(c.bundleId||String(c.k).split("|")[1]);
+        var ph=rows[i].querySelector(".nk-cart-ph");
+        var src=b?(b.img||(b.items[0]&&b.items[0].x.img)):"";
+        try{src=nkSafeImg(src||"")}catch(_){src=""}
+        if(ph&&src)ph.innerHTML='<img src="'+esc(src)+'" alt="'+esc(c.name)+'" loading="lazy">';
+        var div=document.createElement("div");
+        div.className="nk-bundle-cartpack";
+        div.innerHTML=packingRowsHTML(c,"nk-bundle-packrow");
+        rows[i].parentNode.insertBefore(div,rows[i].nextSibling);
+      });
+      if(wholesaleBundleBlocked()){
+        var list=document.querySelector("#app .nk-cart-list");
+        if(list){
+          var flag=document.createElement("div");
+          flag.className="nk-bundle-flag";
+          flag.textContent=L("A bundle in this cart is for retail orders only. Remove it, or leave wholesale mode, before checkout.",
+                             "इस कार्ट का बंडल केवल रिटेल ऑर्डर के लिए है। चेकआउट से पहले इसे हटाएँ या होलसेल मोड से बाहर आएँ।");
+          list.parentNode.insertBefore(flag,list);
+        }
+        var btns=document.querySelectorAll("#app button");
+        btns.forEach(function(btn){
+          if((btn.getAttribute("onclick")||"").indexOf("nkGoBilling")>=0){
+            btn.setAttribute("onclick","nkBundleCheckoutBlock()");
+          }
+        });
+      }
+    }catch(_){}
+    return r;
+  };
+}catch(_){}
+window.nkBundleCheckoutBlock=function(){blockMsg()};
+try{
+  var oldSummary=window.nkSummaryHTML;
+  if(typeof oldSummary==="function")window.nkSummaryHTML=function(title){
+    var html=oldSummary.apply(this,arguments);
+    try{
+      var rows=(A.cart||[]).map(function(c){
+        return packingRowsHTML(c,"nk-sum-r nk-bundle-packrow");
+      }).join("");
+      if(rows){
+        var anchor='<div class="nk-sum-r muted">';
+        var i=html.indexOf(anchor);
+        if(i>=0)html=html.slice(0,i)+rows+html.slice(i);
+      }
+    }catch(_){}
+    return html;
+  };
+}catch(_){}
+try{
+  var oldBilling=window.billing;
+  if(typeof oldBilling==="function")window.billing=function(){
+    if(wholesaleBundleBlocked()){blockMsg();location.hash="#/cart";return}
+    return oldBilling.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldPay=window.proceedPay;
+  if(typeof oldPay==="function")window.proceedPay=function(){
+    if(wholesaleBundleBlocked()){blockMsg();return}
+    return oldPay.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldGo=window.nkGoBilling;
+  if(typeof oldGo==="function")window.nkGoBilling=function(){
+    if(wholesaleBundleBlocked()){blockMsg();return}
+    return oldGo.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldDisp=window.nkCartDisplayName;
+  if(typeof oldDisp==="function")window.nkCartDisplayName=function(c){
+    try{
+      if(c&&lineItems(c)){
+        var b=bundleById(c.bundleId||String(c.k||"").split("|")[1]);
+        if(b)return dispName(b);
+      }
+    }catch(_){}
+    return oldDisp.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldVar=window.nkCartVariant;
+  if(typeof oldVar==="function")window.nkCartVariant=function(c){
+    try{
+      var items=lineItems(c);
+      if(items)return items.map(function(x){
+        return x.name+" x"+(+x.qty||1)}).join(" + ");
+    }catch(_){}
+    return oldVar.apply(this,arguments);
+  };
+}catch(_){}
+try{
+  var oldGrid=window.secGridHTML;
+  if(typeof oldGrid==="function")window.secGridHTML=function(id,q){
+    var r=oldGrid.apply(this,arguments);
+    try{
+      if(id==="marbles"&&String(q||"").trim()){
+        var hits=searchHits(q);
+        if(hits.length){
+          var sug=hits.map(function(b){
+            return '<a class="nk-bundle-sug" href="#/bundle/'+esc(b.id)+'">'+
+              esc(dispName(b))+' · '+money(b.price)+' · '+L("Bundle","बंडल")+'</a>';
+          }).join("");
+          r.sug=(r.sug||"")+'<div class="nk-sug">'+sug+'</div>';
+          var cards=searchHTML(q);
+          if(r.grid&&r.grid.indexOf("Kuch nahi mila")>=0)r.grid=cards;
+          else r.grid=cards+(r.grid||"");
+        }
+      }
+    }catch(_){}
+    return r;
+  };
+}catch(_){}
+try{
+  var oldShop=window.nkShopResultsHTML;
+  if(typeof oldShop==="function")window.nkShopResultsHTML=function(){
+    var html=oldShop.apply(this,arguments);
+    try{
+      var q=(typeof nkFlt!=="undefined"&&nkFlt)?nkFlt.q:"";
+      if(q)html=searchHTML(q)+html;
+    }catch(_){}
+    return html;
+  };
+}catch(_){}
+function orderPackingText(x){
+  var items=lineItems(x);if(!items)return "";
+  var NL2=String.fromCharCode(10),qty=+x.qty||1;
+  var sep=items.reduce(function(a,y){return a+(+y.price||0)*(+y.qty||1)},0);
+  var save=(sep-(+x.price||0))*qty;
+  var lines=items.map(function(y){
+    return "  Packing: "+y.name+" x"+((+y.qty||1)*qty)+" ("+money(y.price)+" each)";
+  });
+  if(save>0)lines.push("  Bundle saving: -"+money(save)+
+    " (separate total "+money(sep*qty)+")");
+  return NL2+lines.join(NL2);
+}
+try{
+  var oldBillText=window.billText;
+  if(typeof oldBillText==="function")window.billText=function(o){
+    var txt=oldBillText.apply(this,arguments);
+    try{
+      var NL2=String.fromCharCode(10);
+      var lines=String(txt).split(NL2),out=[];
+      var bundleLines=(o&&o.items||[]).filter(function(x){return !!lineItems(x)});
+      var used={};
+      lines.forEach(function(line){
+        out.push(line);
+        bundleLines.forEach(function(x,idx){
+          if(used[idx])return;
+          if(line.indexOf(x.name+" x")===0){
+            used[idx]=1;
+            orderPackingText(x).split(NL2).forEach(function(l){if(l)out.push(l)});
+          }
+        });
+      });
+      txt=out.join(NL2);
+    }catch(_){}
+    return txt;
+  };
+}catch(_){}
+function invoicePackingRows(x,style){
+  var items=lineItems(x);if(!items)return "";
+  var qty=+x.qty||1;
+  var sep=items.reduce(function(a,y){return a+(+y.price||0)*(+y.qty||1)},0);
+  var save=(sep-(+x.price||0))*qty;
+  var td=style?' style="'+style+'"':"";
+  var h=items.map(function(y){
+    return '<tr><td'+td+'></td><td'+td+'>↳ Packing: '+esc(y.name)+
+      '</td><td'+td+'>'+((+y.qty||1)*qty)+'</td><td'+td+'>'+money(y.price)+
+      '</td><td'+td+'>—</td></tr>';
+  }).join("");
+  if(save>0)h+='<tr><td'+td+'></td><td'+td+'>↳ Bundle saving (separate total '+
+    money(sep*qty)+')</td><td'+td+'></td><td'+td+'></td><td'+td+'><b>− '+
+    money(save)+'</b></td></tr>';
+  return h;
+}
+function insertInvoiceRows(html,o,style){
+  var out=String(html),from=0;
+  (o&&o.items||[]).forEach(function(x){
+    if(!lineItems(x))return;
+    var needle=">"+esc(x.name)+"<";
+    var i=out.indexOf(needle,from);
+    if(i<0)return;
+    var end=out.indexOf("</tr>",i);
+    if(end<0)return;
+    var rows=invoicePackingRows(x,style);
+    out=out.slice(0,end+5)+rows+out.slice(end+5);
+    from=end+5+rows.length;
+  });
+  return out;
+}
+try{
+  var oldInvoice=window.invoiceHTML;
+  if(typeof oldInvoice==="function")window.invoiceHTML=function(o){
+    return insertInvoiceRows(oldInvoice.apply(this,arguments),o,"");
+  };
+}catch(_){}
+try{
+  var oldEmail=window.emailInvoiceHTML;
+  if(typeof oldEmail==="function")window.emailInvoiceHTML=function(o,shot){
+    return insertInvoiceRows(oldEmail.apply(this,arguments),o,
+      "padding:8px 10px;border-bottom:1px solid #e5dcc3");
+  };
+}catch(_){}
+try{
+  var oldSan=window.nkSanitizeShop;
+  if(typeof oldSan==="function")window.nkSanitizeShop=function(t){
+    var r=oldSan.apply(this,arguments);
+    try{
+      if(t&&typeof t==="object"&&t.bundles!==undefined){
+        if(!Array.isArray(t.bundles))t.bundles=[];
+        else t.bundles=t.bundles.slice(0,50).map(function(b){
+          if(!b||typeof b!=="object")return b;
+          try{b.img=nkSafeImg(b.img||"")}catch(_){b.img=""}
+          if(Array.isArray(b.items))b.items=b.items.slice(0,20);
+          return b;
+        });
+      }
+      if(t&&typeof t==="object"){
+        if(t.bundlesDeleted!==undefined){
+          t.bundlesDeleted=Array.isArray(t.bundlesDeleted)
+            ?t.bundlesDeleted.slice(0,200).map(function(x){return String(x)}):[];
+        }
+        if(t.wholesaleOn!==undefined&&typeof t.wholesaleOn!=="boolean"){
+          delete t.wholesaleOn;
+        }
+        if(t.featureStudio!==undefined){
+          var f=t.featureStudio;
+          if(!f||typeof f!=="object"||Array.isArray(f))delete t.featureStudio;
+          else{
+            if(Array.isArray(f.blocks))f.blocks=f.blocks.slice(0,50).map(function(b){
+              if(b&&typeof b==="object"){try{b.img=nkSafeImg(b.img||"")}catch(_){b.img=""}}
+              return b;
+            });
+            delete f.popup; /* popup removed: stale settings ignored */
+            if(f.codeBlocks!==undefined){
+              f.codeBlocks=Array.isArray(f.codeBlocks)?f.codeBlocks.slice(0,20):[];
+            }
+            if(f.safeMode!==undefined&&typeof f.safeMode!=="boolean")delete f.safeMode;
+            delete f.requests;
+          }
+        }
+      }
+    }catch(_){}
+    return r;
+  };
+}catch(_){}
+
+/* First load straight on a bundle hash: the stacked routers ran before
+   this module existed, so render the bundle view now. */
+try{
+  var p0=(location.hash||"").split("/");
+  if(p0[1]==="bundle"||p0[1]==="bundles")window.route();
+}catch(_){}
+/* Cross-sync: settings poll (meta check every 30s, then /api/settings)
+   re-renders safe pages itself; announcement/footer/wholesale/Nai AI
+   must also refresh on billing-safe pages without re-rendering them
+   or touching the cart. */
+try{
+  var oldSyncSettings=window._nkSyncSettings;
+  if(typeof oldSyncSettings==="function")window._nkSyncSettings=function(force){
+    var r=oldSyncSettings.apply(this,arguments);
+    setTimeout(function(){try{syncStudio()}catch(_){}},900);
+    setTimeout(function(){try{syncStudio()}catch(_){}},3000);
+    return r;
+  };
+}catch(_){}
+try{
+  var oldFCRefresh=window.nkFCRefresh;
+  if(typeof oldFCRefresh==="function")window.nkFCRefresh=function(reroute){
+    var r=oldFCRefresh.apply(this,arguments);
+    if(r&&r.then)r.then(function(){try{syncStudio()}catch(_){}});
+    return r;
+  };
+}catch(_){}
+try{syncStudio()}catch(_){}
+try{brandNaiAi()}catch(_){}
+try{hideWholesaleUI()}catch(_){}
+})();
+
 </script>
 </body></html>

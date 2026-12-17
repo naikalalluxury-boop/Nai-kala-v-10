@@ -1,6 +1,9 @@
 // Nai Kala v10 — Render-ready Node server with REAL email OTP.
 //
 // Serves the v10 single-file site (public/index.html) + these APIs:
+//   POST /api/admin/open-code {code}  (secret gate; env NK_ADMIN_OPEN_CODE,
+//        unset = inactive. Correct code -> gateToken, sent as header
+//        x-nk-gate on admin OTP request/verify)
 //   POST /api/otp/request {kind:'admin'|'wholesale'|'me', email}
 //   POST /api/otp/verify  {kind, email, otp}
 //   POST /api/order       {order:{...}}
@@ -253,6 +256,8 @@ function pruneAuth() {
   const n = Date.now();
   for (const [k, v] of otps) if (v.expires < n) otps.delete(k);
   for (const [k, v] of recaptchaTokenHashes) if (v < n) recaptchaTokenHashes.delete(k);
+  for (const [k, v] of adminGateTokens) if (v < n) adminGateTokens.delete(k);
+  for (const [k, v] of adminGateState) if (v.lockedUntil && v.lockedUntil < n) adminGateState.delete(k);
   for (const [k, v] of loginChallenges) if (v.expiresAt < n) { loginChallenges.delete(k); if (v.reviewHash) loginReview.delete(v.reviewHash); }
   for (const [k, v] of [...adminSessions]) if (sessionExpired(v, n)) removeAdminSession(k);
   for (const [k, v] of adminSessionTombstones) if (v < n) adminSessionTombstones.delete(k);
@@ -328,10 +333,87 @@ async function verifyRecaptcha(body, ip) {
   return { ok: true };
 }
 
-async function requestOtp(body, ip) {
+
+/* ---------- Admin secret open-code gate (2026-12-17) ----------
+   POST /api/admin/open-code {code}: the code lives ONLY in the Render
+   Environment variable NK_ADMIN_OPEN_CODE — never in code, files, audit
+   summaries or logs (only success/failure is audited). Env unset/empty =
+   gate INACTIVE: the endpoint answers {ok:true, inactive:true} and Admin
+   login works exactly as before, so the owner can never be locked out by
+   a missing setting. Correct code -> opaque gateToken (15 minutes, only
+   its hash is stored, reusable for the OTP request + verify of one login).
+   When the env is set, POST /api/otp/request and POST /api/otp/verify
+   with kind="admin" REQUIRE header "x-nk-gate: <gateToken>" and reject
+   without it BEFORE reCAPTCHA/OTP checks (a rejected verify does not
+   consume the OTP). Existing valid Admin sessions are NOT gated per API
+   call — the gate applies at login only. 5 wrong codes from one IP lock
+   that IP out of the gate for 15 minutes. Comparison is constant-time
+   (hash first, timingSafeEqual on equal-length buffers). */
+const ADMIN_GATE_TTL_MS = 15 * 60 * 1000;
+const ADMIN_GATE_MAX_WRONG = 5, ADMIN_GATE_LOCK_MS = 15 * 60 * 1000;
+const adminGateTokens = new Map(); // gate token hash -> expiresAt
+const adminGateState = new Map();  // ip -> {wrong, lockedUntil}; never the code
+const openCodeHits = new Map();
+function adminOpenCode() { return String(process.env.NK_ADMIN_OPEN_CODE || "").trim(); }
+function adminGateCheck(req) {
+  if (!adminOpenCode()) return null; // inactive: never lock the owner out
+  const tok = String((req && req.headers && req.headers["x-nk-gate"]) || "");
+  const exp = (tok && tok.length <= 200) ? adminGateTokens.get(sha256Hex(tok)) : 0;
+  if (exp && exp > Date.now()) return null;
+  if (exp) adminGateTokens.delete(sha256Hex(tok));
+  return { status: 403, body: { ok: false, gateRequired: true,
+    error: "Pehle secret open code daalein — uske bina Admin login nahi khulega." } };
+}
+function openCodeApi(req, body) {
+  const expected = adminOpenCode();
+  if (!expected) return { status: 200, body: { ok: true, inactive: true } };
+  const ip = clientIp(req) || "unknown";
+  if (hitsLimited(openCodeHits, ip, 30, 15 * 60_000))
+    return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } };
+  const now = Date.now();
+  let st = adminGateState.get(ip) || { wrong: 0, lockedUntil: 0 };
+  if (st.lockedUntil > now)
+    return { status: 429, body: { ok: false, locked: true,
+      retryInSec: Math.ceil((st.lockedUntil - now) / 1000),
+      error: "Secret code par lock laga hai — kuch der baad dobara try karein." } };
+  if (st.lockedUntil) st = { wrong: 0, lockedUntil: 0 }; // lock expired: fresh tries
+  const given = (body && typeof body.code === "string") ? body.code.trim() : "";
+  const good = !!given && given.length <= 200 &&
+    crypto.timingSafeEqual(sha(given), sha(expected));
+  const actor = { client: "admin-gate", device: deviceFromUA(req.headers["user-agent"]), ip };
+  if (!good) {
+    st.wrong++;
+    const locked = st.wrong >= ADMIN_GATE_MAX_WRONG;
+    if (locked) st.lockedUntil = now + ADMIN_GATE_LOCK_MS;
+    adminGateState.set(ip, st);
+    auditEvent("admin-open-code", locked
+      ? "Secret open code baar-baar galat — 15 minute lock"
+      : "Secret open code galat daala gaya", actor); // never the supplied/expected code
+    if (locked)
+      return { status: 429, body: { ok: false, locked: true,
+        retryInSec: Math.ceil(ADMIN_GATE_LOCK_MS / 1000),
+        error: "Bahut galat try — 15 minute baad dobara try karein." } };
+    return { status: 401, body: { ok: false, attemptsLeft: ADMIN_GATE_MAX_WRONG - st.wrong,
+      error: "Secret code galat hai." } };
+  }
+  adminGateState.delete(ip);
+  const gateToken = crypto.randomBytes(32).toString("hex");
+  adminGateTokens.set(sha256Hex(gateToken), now + ADMIN_GATE_TTL_MS);
+  auditEvent("admin-open-code", "Secret open code sahi — Admin login gate khula (15 minute)", actor);
+  return { status: 200, body: { ok: true, gateToken,
+    expiresInSec: Math.round(ADMIN_GATE_TTL_MS / 1000) } };
+}
+function wholesaleOffResponse() {
+  return { status: 403, body: { ok: false, wholesaleOff: true,
+    error: "Wholesale abhi band hai — wholesale join/login nahi ho sakta. Retail order kar sakte hain." } };
+}
+
+async function requestOtp(body, ip, req) {
   const kind = String(body.kind || "");
   if (!KINDS.has(kind)) return { status: 400, body: { ok: false, error: "Galat request." } };
   if (kind === "admin" && !adminConfigured()) return { status: 503, body: { ok: false, error: "Admin login abhi set nahi hai — server par ADMIN_EMAIL set karna hoga." } };
+  if (kind === "admin") { const gate = adminGateCheck(req); if (gate) return gate; }
+  if (kind === "wholesale" && !wholesaleEnabled()) return wholesaleOffResponse();
   const email = kind === "admin" ? ADMIN_EMAIL : String(body.email || "").trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return { status: 400, body: { ok: false, error: "Sahi email likhiye." } };
   if (ipLimited(ip)) return { status: 429, body: { ok: false, error: "Bahut zyada OTP requests — baad me try karein." } };
@@ -578,6 +660,8 @@ async function verifyOtp(body, req) {
   const kind = String(body.kind || "");
   if (!KINDS.has(kind)) return { status: 400, body: { ok: false, error: "Galat request." } };
   if (kind === "admin" && !adminConfigured()) return { status: 503, body: { ok: false, error: "Admin login abhi set nahi hai — server par ADMIN_EMAIL set karna hoga." } };
+  if (kind === "admin") { const gate = adminGateCheck(req); if (gate) return gate; }
+  if (kind === "wholesale" && !wholesaleEnabled()) return wholesaleOffResponse();
   const ip = clientIp(req);
   if (hitsLimited(verifyHits, ip, 30, 15 * 60_000)) return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } };
   if (kind === "admin") { const locked = adminLockResponse(); if (locked) return locked; }
@@ -675,7 +759,7 @@ function scheduleAdminSessionReload() {
 }
 const ADMIN_PROTECTED_EXTRA = ["/api/orders", "/api/invoice", "/api/credits/list", "/api/order/stage",
   "/api/order/cancel", "/api/order/refund-sent", "/api/order/delete", "/api/credits/gift-given"];
-const isAdminProtected = (p) => (p.startsWith("/api/admin/") && p !== "/api/admin/recaptcha-config" &&
+const isAdminProtected = (p) => (p.startsWith("/api/admin/") && p !== "/api/admin/recaptcha-config" && p !== "/api/admin/open-code" &&
   !p.startsWith("/api/admin/login/")) || ADMIN_PROTECTED_EXTRA.includes(p);
 /* Before any Admin 401 decision: a token this instance does not know gets
    one fresh store read (coalesced, at most about twice a second), and an
@@ -929,7 +1013,7 @@ function persistOrders() { persistOrdersDurable(); }
 
 /* ---------- public settings store: Admin changes go live for all customers ---------- */
 const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
-const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden"];
+const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden", "bundles", "bundlesDeleted", "wholesaleOn", "featureStudio"];
 let serverSettings = { updatedAt: 0, data: {} };
 try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
 async function persistSettingsDurable() { const local = writeLocalJson(SETTINGS_FILE, serverSettings, "settings"); if (!redisOn) return local; return redisSet(NK_REDIS.settings, JSON.stringify(serverSettings)); }
@@ -976,6 +1060,698 @@ function cleanNumberMap(v, lo, hi) {
   for (const k of Object.keys(v)) { const n = Number(v[k]); if (Number.isFinite(n)) out[k] = Math.min(hi, Math.max(lo, n)); }
   return out;
 }
+
+/* ---------- bundles (2026-12-17, shared model with website/Admin) ----------
+   Settings key "bundles": [{id,nameEn,nameHi,price,on,img,
+   items:[{k,name,qty}]}]. Key ABSENT = the three defaults below apply
+   (Shiv Parivar Rs 869, Puja Set Rs 2,219, Gift Set Rs 689, items exactly
+   as the owner-approved preview). Stored [] = no bundles.
+   Settings key "bundlesDeleted": [bundleId, ...] tombstones. Deleting a
+   bundle = remove it from "bundles" AND add its id to "bundlesDeleted";
+   the tombstone is what makes the deletion survive a stale Admin save
+   that still carries the old list (merge-by-id alone would resurrect it).
+   Effective bundles (website, Admin and this server must agree) =
+   (bundles absent ? defaults : bundles) minus bundlesDeleted.
+   Order/cart bundle line: {k:"bundle|<id>", bundleId, name, price, qty,
+   bundleItems:[{k,name,qty,price}]}. Bundles are RETAIL only. */
+const BUNDLE_ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const BUNDLE_ITEM_K_RE = /^[A-Za-z0-9_-]+([|][A-Za-z0-9_-]+){0,3}$/;
+const BUNDLE_MAX = 50, BUNDLE_PRICE_MAX = 100000, BUNDLE_ITEMS_MAX = 20;
+const DEFAULT_BUNDLES = [
+  { id: "shiv-parivar", nameEn: "Shiv Parivar Set", nameHi: "शिव परिवार सेट", price: 869, on: true, img: "",
+    items: [ { k: "", name: "Kedarnath mandir", qty: 1 }, { k: "", name: "shiv family", qty: 1 }, { k: "", name: "shiv ling", qty: 1 } ] },
+  { id: "puja-set", nameEn: "Puja Set", nameHi: "पूजा सेट", price: 2219, on: true, img: "",
+    items: [ { k: "", name: "Pooja Chowki", qty: 1 }, { k: "", name: "Lotus Diya", qty: 2 }, { k: "", name: "agarbatti stand", qty: 1 } ] },
+  { id: "gift-set", nameEn: "Gift Set", nameHi: "उपहार सेट", price: 689, on: true, img: "",
+    items: [ { k: "", name: "Normal taj mahal 3 inch", qty: 1 }, { k: "", name: "Lotus Diya", qty: 1 } ] },
+];
+function defaultBundlesCopy() { return JSON.parse(JSON.stringify(DEFAULT_BUNDLES)); }
+function bundleTextBad(v) {
+  if (typeof v !== "string") return true;
+  for (const ch of v) { const c = ch.codePointAt(0); if (c < 32 || c === 127) return true; }
+  return /[<>]/.test(v) || /javascript:/i.test(v) || /data:text/i.test(v) || /on[a-z]+[ ]*=/i.test(v);
+}
+function validateBundleItemsInput(items) {
+  if (!Array.isArray(items) || items.length < 1 || items.length > BUNDLE_ITEMS_MAX)
+    return { error: "Bundle me 1 se " + BUNDLE_ITEMS_MAX + " items hone chahiye" };
+  const out = [];
+  for (const it of items) {
+    if (!isPlainObject(it)) return { error: "Bundle item galat hai" };
+    const k = it.k === undefined ? "" : it.k;
+    if (typeof k !== "string" || k.length > 80 || (k !== "" && !BUNDLE_ITEM_K_RE.test(k)))
+      return { error: "Bundle item ka key galat hai" };
+    if (typeof it.name !== "string" || bundleTextBad(it.name) || !it.name.trim() || it.name.trim().length > 160)
+      return { error: "Bundle item ka naam galat hai" };
+    if (!Number.isInteger(it.qty) || it.qty < 1 || it.qty > 99)
+      return { error: "Bundle item ki quantity 1 se 99 ke beech poora number honi chahiye" };
+    out.push({ k, name: it.name.trim(), qty: it.qty });
+  }
+  return { items: out };
+}
+function validateBundlesInput(v) {
+  if (!Array.isArray(v)) return { error: "Bundles ki list galat hai" };
+  if (v.length > BUNDLE_MAX) return { error: "Zyada se zyada " + BUNDLE_MAX + " bundles ho sakte hain" };
+  const seen = new Set(), out = [];
+  for (const b of v) {
+    if (!isPlainObject(b)) return { error: "Bundle galat hai" };
+    if (typeof b.id !== "string" || b.id.length > 64 || !BUNDLE_ID_RE.test(b.id))
+      return { error: "Bundle id galat hai — sirf chhote akshar, number aur hyphen (jaise shiv-parivar)" };
+    if (seen.has(b.id)) return { error: "Bundle id do baar hai: " + b.id };
+    seen.add(b.id);
+    const nameEn = b.nameEn === undefined ? "" : b.nameEn;
+    const nameHi = b.nameHi === undefined ? "" : b.nameHi;
+    if (typeof nameEn !== "string" || typeof nameHi !== "string" || bundleTextBad(nameEn) || bundleTextBad(nameHi) ||
+        nameEn.trim().length > 120 || nameHi.trim().length > 120 || (!nameEn.trim() && !nameHi.trim()))
+      return { error: "Bundle ka naam galat hai (" + b.id + ")" };
+    if (!Number.isInteger(b.price) || b.price <= 0 || b.price > BUNDLE_PRICE_MAX)
+      return { error: "Bundle price poora number hona chahiye, Rs 1 se Rs " + BUNDLE_PRICE_MAX + " ke beech (" + b.id + ")" };
+    if (b.on !== undefined && typeof b.on !== "boolean")
+      return { error: "Bundle on/off galat hai (" + b.id + ")" };
+    const img = b.img === undefined ? "" : b.img;
+    if (typeof img !== "string" || img.length > 2000000 || img !== img.trim() ||
+        (img !== "" && !validImageDataUrl(img, 2000000) && httpsUrlOrBlank(img) !== img))
+      return { error: "Bundle photo galat hai — sahi PNG/JPG/WebP photo ya https link chahiye (" + b.id + ")" };
+    const items = validateBundleItemsInput(b.items);
+    if (items.error) return { error: items.error + " (" + b.id + ")" };
+    out.push({ id: b.id, nameEn: nameEn.trim(), nameHi: nameHi.trim(), price: b.price,
+      on: b.on === undefined ? true : b.on, img, items: items.items });
+  }
+  return { bundles: out };
+}
+function validateBundlesDeletedInput(v) {
+  if (!Array.isArray(v) || v.length > 200) return { error: "Deleted bundles ki list galat hai" };
+  const out = [];
+  for (const id of v) {
+    if (typeof id !== "string" || id.length > 64 || !BUNDLE_ID_RE.test(id))
+      return { error: "Deleted bundle id galat hai" };
+    if (!out.includes(id)) out.push(id);
+  }
+  return { deleted: out };
+}
+function storedBundleList(v) {
+  // Stored settings were validated on save; filter defensively so one bad
+  // legacy/manual entry can never take every bundle down with it.
+  if (!Array.isArray(v)) return [];
+  const out = [], seen = new Set();
+  for (const b of v.slice(0, BUNDLE_MAX)) {
+    const one = validateBundlesInput([b]);
+    if (one.bundles && one.bundles[0] && !seen.has(one.bundles[0].id)) { seen.add(one.bundles[0].id); out.push(one.bundles[0]); }
+  }
+  return out;
+}
+function effectiveBundles(data) {
+  const d = isPlainObject(data) ? data : {};
+  const del = validateBundlesDeletedInput(d.bundlesDeleted);
+  const deleted = del.deleted || [];
+  let list;
+  if (Array.isArray(d.bundles)) list = storedBundleList(d.bundles);
+  else if (d.bundles !== undefined) list = []; // corrupt stored value: fail closed, no bundles
+  else list = defaultBundlesCopy();
+  return list.filter((b) => !deleted.includes(b.id));
+}
+/* Bundle settings merge (stale-save protection). Rules, in order:
+   1. Neither key in the payload: bundles untouched (existing behaviour).
+   2. Tombstones only ever grow by union, so a stale save can never
+      un-delete a bundle. The ONE exception is a deliberate re-add: a
+      FRESH save (body.baseUpdatedAt >= the settings updatedAt the Admin
+      loaded) that carries the bundle again AND sends bundlesDeleted
+      without that id. Without a fresh baseUpdatedAt, re-adding a deleted
+      id is ignored — use a new id, or send baseUpdatedAt (Admin should
+      always send the updatedAt it loaded as baseUpdatedAt).
+   3. Merge by id: bundles already stored (or the defaults, before the
+      first bundle save) survive a payload that does not mention them,
+      so a stale/partial list cannot wipe bundles or their prices.
+      Deletion therefore NEEDS the tombstone; omitting a bundle from
+      the list alone does not delete it. Clearing everything =
+      bundles: [] plus bundlesDeleted with every current id.
+   4. A stale save (baseUpdatedAt older than the stored updatedAt) may
+      ADD new bundle ids but never overwrite an existing bundle's
+      price/photo/items — the newer stored version wins.
+   5. An empty img never overwrites a stored photo unless the save is
+      fresh (baseUpdatedAt current), so an old client cannot wipe an
+      uploaded bundle photo; a fresh save may still clear it on purpose.
+   6. A full fresh list (every resulting id present) also sets display
+      order; partial lists keep the stored order. */
+function mergeBundlesForSave(prev, picked, baseUpdatedAt, prevUpdatedAt) {
+  if (picked.bundles === undefined && picked.bundlesDeleted === undefined) return null;
+  const prevDel = validateBundlesDeletedInput(isPlainObject(prev) ? prev.bundlesDeleted : undefined);
+  const incomingDeleted = picked.bundlesDeleted || [];
+  let deleted = [...(prevDel.deleted || [])];
+  for (const id of incomingDeleted) if (!deleted.includes(id)) deleted.push(id);
+  const base = (typeof baseUpdatedAt === "number" && Number.isFinite(baseUpdatedAt)) ? baseUpdatedAt : null;
+  const fresh = base !== null && base >= (Number(prevUpdatedAt) || 0);
+  const stale = base !== null && base < (Number(prevUpdatedAt) || 0);
+  const baseList = (isPlainObject(prev) && Array.isArray(prev.bundles)) ? storedBundleList(prev.bundles) : defaultBundlesCopy();
+  const map = new Map();
+  for (const b of baseList) if (!deleted.includes(b.id)) map.set(b.id, b);
+  if (picked.bundles !== undefined) {
+    for (const b of picked.bundles) {
+      if (deleted.includes(b.id)) {
+        if (fresh && picked.bundlesDeleted !== undefined && !incomingDeleted.includes(b.id)) {
+          deleted = deleted.filter((id) => id !== b.id); // deliberate re-add on a fresh save
+          map.set(b.id, b);
+        }
+        continue; // tombstone wins over every stale/partial save
+      }
+      if (map.has(b.id)) {
+        if (stale) continue; // newer stored bundle wins over a stale copy
+        const merged = { ...b };
+        if (!merged.img && map.get(b.id).img && !fresh) merged.img = map.get(b.id).img;
+        map.set(b.id, merged);
+      } else map.set(b.id, b);
+    }
+  }
+  let result = [...map.values()].filter((b) => !deleted.includes(b.id));
+  if (result.length > BUNDLE_MAX)
+    return { error: "Zyada se zyada " + BUNDLE_MAX + " bundles ho sakte hain — pehle koi purana bundle delete karein" };
+  if (!stale && Array.isArray(picked.bundles) && picked.bundles.length &&
+      result.every((b) => picked.bundles.some((x) => x.id === b.id))) {
+    const order = new Map(picked.bundles.map((b, i) => [b.id, i]));
+    result = result.slice().sort((a, b) => order.get(a.id) - order.get(b.id));
+  }
+  return { bundles: result, bundlesDeleted: deleted.slice(0, 200) };
+}
+function sanitizeBundleItemsSnapshot(v) {
+  if (!Array.isArray(v) || v.length < 1 || v.length > BUNDLE_ITEMS_MAX)
+    return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+  const out = [];
+  for (const it of v) {
+    if (!isPlainObject(it)) return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+    const k = it.k === undefined ? "" : it.k;
+    if (typeof k !== "string" || k.length > 80 || (k !== "" && !BUNDLE_ITEM_K_RE.test(k)))
+      return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+    if (typeof it.name !== "string" || bundleTextBad(it.name) || !it.name.trim() || it.name.trim().length > 160)
+      return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+    if (!Number.isInteger(it.qty) || it.qty < 1 || it.qty > 99)
+      return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+    const price = it.price === undefined ? 0 : it.price;
+    if (typeof price !== "number" || !Number.isFinite(price) || price < 0 || price > BUNDLE_PRICE_MAX)
+      return { error: "Bundle items galat hain — page refresh karke dobara try karein" };
+    out.push({ k, name: it.name.trim(), qty: it.qty, price });
+  }
+  return { items: out };
+}
+/* Bundle order lines are server-priced: the configured bundle (stored
+   settings, or defaults before the first bundle save) must exist, be ON,
+   and the line price must equal its price exactly. A tampered/lower
+   price, an off/deleted/unknown bundle, or a bundle in a wholesale order
+   is rejected, never silently adjusted — the customer has already paid
+   the shown total, so the message says do not pay again. The packing
+   snapshot is sanitized here and stored on the order item; when the
+   client sends none, it is filled from the configured bundle so packing
+   lines can never be missing. */
+function validateBundleOrderLines(o, wholesale) {
+  const payNote = " Agar payment ho chuka hai to dobara payment na karein, Nai Kala se sampark karein.";
+  const totals = new Map();
+  for (const x of o.items) {
+    const k = typeof x.k === "string" ? x.k : "";
+    const isBundleKey = k.startsWith("bundle|");
+    const hasId = x.bundleId !== undefined && x.bundleId !== "";
+    if (!isBundleKey && !hasId) { if (x.bundleItems !== undefined) delete x.bundleItems; continue; }
+    if (wholesale) return "Bundle sirf retail order me hai — wholesale order me bundle nahi chalega.";
+    if (!isBundleKey || typeof x.bundleId !== "string" || x.bundleId.length > 64 ||
+        !BUNDLE_ID_RE.test(x.bundleId) || k !== "bundle|" + x.bundleId)
+      return "Bundle item galat hai — page refresh karke dobara try karein.";
+    if (!Number.isInteger(x.qty) || x.qty < 1 || x.qty > 99) return "Bundle quantity galat hai — page refresh karke dobara try karein.";
+    totals.set(x.bundleId, (totals.get(x.bundleId) || 0) + x.qty);
+    if (totals.get(x.bundleId) > 99) return "Bundle quantity galat hai — page refresh karke dobara try karein.";
+    const cfg = effectiveBundles(serverSettings.data || {}).find((b) => b.id === x.bundleId);
+    if (!cfg) return "Ye bundle ab available nahi hai — page refresh karein." + payNote;
+    if (cfg.on !== true) return "Ye bundle abhi band hai — page refresh karein." + payNote;
+    if (x.price !== cfg.price) return "Bundle price match nahi karta — page refresh karke dobara try karein." + payNote;
+    if (x.bundleItems === undefined || (Array.isArray(x.bundleItems) && x.bundleItems.length === 0)) {
+      x.bundleItems = cfg.items.map((it) => ({ k: it.k, name: it.name, qty: it.qty, price: 0 }));
+    } else {
+      const snap = sanitizeBundleItemsSnapshot(x.bundleItems);
+      if (snap.error) return snap.error;
+      x.bundleItems = snap.items;
+    }
+  }
+  return null;
+}
+function isBundleOrderItem(x) {
+  return isPlainObject(x) && typeof x.k === "string" && x.k.startsWith("bundle|") &&
+    typeof x.bundleId === "string" && BUNDLE_ID_RE.test(x.bundleId) && x.k === "bundle|" + x.bundleId;
+}
+function storedOrderItem(x, saleId) {
+  const rec = { k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120),
+    variant: cleanStr(x.variant, 80), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))),
+    price: Number(x.price) || 0, saleId: saleId || "" };
+  if (isBundleOrderItem(x)) {
+    rec.bundleId = x.bundleId;
+    const snap = sanitizeBundleItemsSnapshot(x.bundleItems);
+    rec.bundleItems = snap.items || [];
+  }
+  return rec;
+}
+function bundleSavingForLine(x) {
+  if (!isBundleOrderItem(x) || !Array.isArray(x.bundleItems) || !x.bundleItems.length) return 0;
+  let separate = 0;
+  for (const it of x.bundleItems) {
+    const p = Number(it && it.price) || 0, q = Math.max(1, Math.floor(Number(it && it.qty) || 1));
+    if (!(p > 0)) return 0; // saving is shown only when every snapshot price is known
+    separate += p * q;
+  }
+  const per = separate - (Number(x.price) || 0);
+  return per > 0 ? per * Math.max(1, Math.floor(Number(x.qty) || 1)) : 0;
+}
+function bundlePackingLines(x) {
+  if (!isBundleOrderItem(x) || !Array.isArray(x.bundleItems)) return [];
+  const bundleQty = Math.max(1, Math.floor(Number(x.qty) || 1));
+  const lines = x.bundleItems.slice(0, BUNDLE_ITEMS_MAX)
+    .filter((it) => isPlainObject(it) && typeof it.name === "string" && it.name.trim())
+    .map((it) => "    Pack: " + cleanStr(it.name.trim(), 160) + " x" +
+      (Math.max(1, Math.floor(Number(it.qty) || 1)) * bundleQty));
+  const saving = bundleSavingForLine(x);
+  if (saving > 0) lines.push("    Bundle saving: Rs. " + saving.toLocaleString("en-IN"));
+  return lines;
+}
+
+
+/* ---------- wholesale visibility + Feature Studio (2026-12-17) ----------
+   Settings key "wholesaleOn" (boolean): ABSENT = wholesale ON (today's
+   behaviour, nothing changes until Admin saves it). false = wholesale
+   orders (tier "wholesaler" or mid "wholesale") and wholesale join/login
+   OTP (kind "wholesale") are rejected server-side; retail is unaffected
+   and no wholesale data (wh settings, accounts, old orders) is touched.
+   A stale save (old baseUpdatedAt) cannot flip a stored wholesaleOn.
+
+   Settings key "featureStudio": owner-managed website features, DATA
+   ONLY — this server never executes, evals or commits any of it.
+   Shape (materialised in full on the first featureStudio save):
+     { announcement: {on, text<=200, link},
+       toggles: {bundles, gift, naiAi} (booleans; missing = ON),
+       blocks: [{id, on, placement, title<=120, text<=1000, img,
+                 btnText<=60, btnLink, from, to}] (max 20),
+       blocksDeleted: [blockId, ...] tombstones,
+       requests: [{id, text<=1000, date, done}] (max 100),
+       requestsDeleted: [requestId, ...] tombstones,
+       codeBlocks: [{id, name<=120, on, placement, code<=60000 chars,
+                     schedule: {from, to}}] (max 30),
+       codeBlocksDeleted: [codeBlockId, ...] tombstones,
+       safeMode: boolean }
+   placement (blocks): home-top | home-mid | marbles-top | footer.
+   placement (codeBlocks): home-top | home-mid | marbles-top |
+   category-top | cart-top | footer | custom.
+   link/btnLink: "" , an https URL, or an internal "#/..." path.
+   img: "" , an https URL, or a PNG/JPEG/WebP data URL <= 1,000,000 chars.
+   from/to: "" or a real YYYY-MM-DD date, from <= to.
+   Text fields reject <, >, control chars (newline allowed in long text),
+   javascript:/vbscript:/data:text/data:application, on<handler>= and
+   HTML entities — the website must still render them as text, never HTML.
+   codeBlocks.code is stored AS-IS and is ONLY for the website to render
+   inside a sandboxed iframe (sandbox WITHOUT allow-same-origin, plus a
+   CSP); the server validates size/type/placement/schedule only and never
+   runs it. codeBlocks on absent = false (draft). safeMode true = the
+   website must render NO codeBlocks at all (emergency off switch);
+   missing/false = normal. Publishing changes (codeBlock added/removed/
+   on flipped, safeMode flipped) are audit-logged as ids + on/off only —
+   code content never reaches the log.
+   Merge semantics mirror bundles: lists merge by id, omission never
+   deletes (delete = remove + tombstone id), tombstones only grow, a
+   FRESH save (baseUpdatedAt current) may re-add a deleted id by carrying
+   it again with the tombstone list not containing it, a STALE save may
+   add new ids but never overwrites an existing entry (and a codeBlock
+   added by a stale save is forced on=false — a stale client cannot
+   publish code), announcement/toggles/safeMode are field-merged
+   and a stale save cannot change them at all, and an empty img never
+   wipes a stored photo unless the save is fresh. The save response
+   returns the merged featureStudio (and wholesaleOn) for Admin to adopt.
+   Public GET /api/settings strips requests, all tombstone lists and
+   unpublished (on=false) codeBlocks — and, while safeMode is on, every
+   codeBlock, so safeMode is enforced server-side too. A valid Admin
+   token gets everything. */
+const FS_PLACEMENTS = new Set(["home-top", "home-mid", "marbles-top", "footer"]);
+const FS_CODE_PLACEMENTS = new Set(["home-top", "home-mid", "marbles-top",
+  "category-top", "cart-top", "footer", "custom"]);
+const FS_BLOCKS_MAX = 20, FS_REQUESTS_MAX = 100, FS_CODE_BLOCKS_MAX = 30;
+const FS_IMG_MAX = 1000000, FS_CODE_MAX = 60000;
+function wholesaleEnabled() {
+  // Only an explicit stored false turns wholesale off.
+  return !isPlainObject(serverSettings.data) || serverSettings.data.wholesaleOn !== false;
+}
+function fsCleanText(v, max, multiline) {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/\r\n?/g, "\n").trim();
+  if (t.length > max) return null;
+  for (const ch of t) {
+    const c = ch.codePointAt(0);
+    if (c === 127 || (c < 32 && !(multiline && c === 10))) return null;
+  }
+  if (/[<>]/.test(t) || /javascript\s*:/i.test(t) || /vbscript\s*:/i.test(t) ||
+      /data\s*:\s*(text|application)/i.test(t) ||
+      /\bon(click|dblclick|load|error|mouseover|mouseout|mouseenter|mouseleave|focus|blur|submit|change|input|keydown|keyup|keypress|touchstart|touchend|pointerdown|pointerup|contextmenu|toggle|animationstart|scroll|resize|message|drag|drop|copy|paste|cut|select|wheel|play|pause|ended|invalid|reset|abort|online|offline|pagehide|pageshow|hashchange|popstate|storage|unload|beforeunload)\s*=/i.test(t) ||
+      /&(#\d+|#x[0-9a-f]+|lt|gt|quot|apos);/i.test(t)) return null;
+  return t;
+}
+function fsLink(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return "";
+  if (t.length > 500 || /[\s<>"'`\\]/.test(t)) return null;
+  if (t.startsWith("#/"))
+    return (/^#\/[A-Za-z0-9\-_\/?.=&%+~]*$/.test(t) && !t.includes("//")) ? t : null;
+  return httpsUrlOrBlank(t) === t ? t : null; // https only; javascript:/data:/http: rejected
+}
+function fsImg(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return "";
+  if (t.length > FS_IMG_MAX) return null;
+  if (validImageDataUrl(t, FS_IMG_MAX)) return t;
+  return httpsUrlOrBlank(t) === t ? t : null;
+}
+function fsDate(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return (d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+    d.getUTCDate() === +m[3]) ? t : null;
+}
+function fsIdList(v) {
+  if (!Array.isArray(v) || v.length > 200) return null;
+  const out = [];
+  for (const id of v) {
+    if (typeof id !== "string" || id.length > 64 || !BUNDLE_ID_RE.test(id)) return null;
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+// Partial sub-object validation: only fields present are validated and
+// returned, so the merge can field-merge over the stored copy.
+function fsAnnouncementInput(v) {
+  if (!isPlainObject(v)) return { error: "Announcement galat hai" };
+  const out = {};
+  if (v.on !== undefined) { if (typeof v.on !== "boolean") return { error: "Announcement on/off galat hai" }; out.on = v.on; }
+  if (v.text !== undefined) { const t = fsCleanText(v.text, 200, false); if (t === null) return { error: "Announcement text galat hai (200 akshar tak, bina HTML/code)" }; out.text = t; }
+  if (v.link !== undefined) { const l = fsLink(v.link); if (l === null) return { error: "Announcement link galat hai — https link ya #/ wala page link chahiye" }; out.link = l; }
+  return { value: out };
+}
+function fsTogglesInput(v) {
+  if (!isPlainObject(v)) return { error: "Feature toggles galat hain" };
+  const out = {};
+  for (const k of ["bundles", "gift", "naiAi"]) {
+    if (v[k] === undefined) continue;
+    if (typeof v[k] !== "boolean") return { error: "Feature toggle galat hai (" + k + ")" };
+    out[k] = v[k];
+  }
+  return { value: out };
+}
+function fsBlocksInput(v) {
+  if (!Array.isArray(v) || v.length > FS_BLOCKS_MAX)
+    return { error: "Feature blocks zyada se zyada " + FS_BLOCKS_MAX + " ho sakte hain" };
+  const seen = new Set(), out = [];
+  for (const b of v) {
+    if (!isPlainObject(b)) return { error: "Feature block galat hai" };
+    if (typeof b.id !== "string" || b.id.length > 64 || !BUNDLE_ID_RE.test(b.id))
+      return { error: "Feature block id galat hai — sirf chhote akshar, number aur hyphen" };
+    if (seen.has(b.id)) return { error: "Feature block id do baar hai: " + b.id };
+    seen.add(b.id);
+    if (b.on !== undefined && typeof b.on !== "boolean") return { error: "Feature block on/off galat hai (" + b.id + ")" };
+    const placement = b.placement === undefined ? "home-mid" : b.placement;
+    if (!FS_PLACEMENTS.has(placement)) return { error: "Feature block placement galat hai (" + b.id + ")" };
+    const title = fsCleanText(b.title === undefined ? "" : b.title, 120, false);
+    const text = fsCleanText(b.text === undefined ? "" : b.text, 1000, true);
+    const img = fsImg(b.img === undefined ? "" : b.img);
+    const btnText = fsCleanText(b.btnText === undefined ? "" : b.btnText, 60, false);
+    const btnLink = fsLink(b.btnLink === undefined ? "" : b.btnLink);
+    const from = fsDate(b.from === undefined ? "" : b.from);
+    const to = fsDate(b.to === undefined ? "" : b.to);
+    if (title === null || text === null || btnText === null)
+      return { error: "Feature block text galat hai — bina HTML/code (" + b.id + ")" };
+    if (img === null) return { error: "Feature block photo galat hai — sahi PNG/JPG/WebP photo ya https link chahiye (" + b.id + ")" };
+    if (btnLink === null) return { error: "Feature block button link galat hai — https link ya #/ wala page link chahiye (" + b.id + ")" };
+    if (from === null || to === null || (from && to && from > to))
+      return { error: "Feature block date galat hai (YYYY-MM-DD, from <= to) (" + b.id + ")" };
+    out.push({ id: b.id, on: b.on === undefined ? true : b.on, placement,
+      title, text, img, btnText, btnLink, from, to });
+  }
+  return { value: out };
+}
+function fsRequestsInput(v) {
+  if (!Array.isArray(v) || v.length > FS_REQUESTS_MAX)
+    return { error: "Feature requests zyada se zyada " + FS_REQUESTS_MAX + " ho sakti hain" };
+  const seen = new Set(), out = [];
+  for (const r of v) {
+    if (!isPlainObject(r)) return { error: "Feature request galat hai" };
+    if (typeof r.id !== "string" || r.id.length > 64 || !BUNDLE_ID_RE.test(r.id))
+      return { error: "Feature request id galat hai — sirf chhote akshar, number aur hyphen" };
+    if (seen.has(r.id)) return { error: "Feature request id do baar hai: " + r.id };
+    seen.add(r.id);
+    const text = fsCleanText(r.text, 1000, true);
+    if (text === null || !text) return { error: "Feature request text galat hai (1-1000 akshar, bina HTML/code) (" + r.id + ")" };
+    const date = r.date === undefined ? "" : r.date;
+    if (typeof date !== "string" || date.length > 40 ||
+        (date !== "" && (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(date) ||
+          !Number.isFinite(Date.parse(date)))))
+      return { error: "Feature request date galat hai (" + r.id + ")" };
+    if (r.done !== undefined && typeof r.done !== "boolean") return { error: "Feature request done galat hai (" + r.id + ")" };
+    out.push({ id: r.id, text, date, done: r.done === undefined ? false : r.done });
+  }
+  return { value: out };
+}
+function fsCodeBlocksInput(v) {
+  if (!Array.isArray(v) || v.length > FS_CODE_BLOCKS_MAX)
+    return { error: "Code blocks zyada se zyada " + FS_CODE_BLOCKS_MAX + " ho sakte hain" };
+  const seen = new Set(), out = [];
+  for (const b of v) {
+    if (!isPlainObject(b)) return { error: "Code block galat hai" };
+    if (typeof b.id !== "string" || b.id.length > 64 || !BUNDLE_ID_RE.test(b.id))
+      return { error: "Code block id galat hai — sirf chhote akshar, number aur hyphen" };
+    if (seen.has(b.id)) return { error: "Code block id do baar hai: " + b.id };
+    seen.add(b.id);
+    const name = fsCleanText(b.name === undefined ? "" : b.name, 120, false);
+    if (name === null) return { error: "Code block naam galat hai (" + b.id + ")" };
+    if (b.on !== undefined && typeof b.on !== "boolean") return { error: "Code block on/off galat hai (" + b.id + ")" };
+    const placement = b.placement === undefined ? "custom" : b.placement;
+    if (!FS_CODE_PLACEMENTS.has(placement)) return { error: "Code block placement galat hai (" + b.id + ")" };
+    // Code is stored AS-IS for the website's sandboxed iframe only. The
+    // server never executes it; validation is size/type only (plus NUL,
+    // which has no place in text code).
+    const code = b.code === undefined ? "" : b.code;
+    if (typeof code !== "string" || code.length > FS_CODE_MAX || code.includes(String.fromCharCode(0)))
+      return { error: "Code block code galat hai — zyada se zyada " + FS_CODE_MAX + " akshar (" + b.id + ")" };
+    const sched = b.schedule === undefined ? {} : b.schedule;
+    if (!isPlainObject(sched)) return { error: "Code block schedule galat hai (" + b.id + ")" };
+    const from = fsDate(sched.from === undefined ? "" : sched.from);
+    const to = fsDate(sched.to === undefined ? "" : sched.to);
+    if (from === null || to === null || (from && to && from > to))
+      return { error: "Code block schedule date galat hai (YYYY-MM-DD, from <= to) (" + b.id + ")" };
+    out.push({ id: b.id, name, on: b.on === undefined ? false : b.on,
+      placement, code, schedule: { from, to } });
+  }
+  return { value: out };
+}
+function validateFeatureStudioInput(v) {
+  if (!isPlainObject(v)) return { error: "Feature Studio settings galat hain" };
+  const out = {};
+  const parts = [["announcement", fsAnnouncementInput],
+    ["toggles", fsTogglesInput], ["blocks", fsBlocksInput],
+    ["requests", fsRequestsInput], ["codeBlocks", fsCodeBlocksInput]];
+  for (const [key, fn] of parts) {
+    if (v[key] === undefined) continue;
+    const r = fn(v[key]);
+    if (r.error) return r;
+    out[key] = r.value;
+  }
+  for (const key of ["blocksDeleted", "requestsDeleted", "codeBlocksDeleted"]) {
+    if (v[key] === undefined) continue;
+    const ids = fsIdList(v[key]);
+    if (ids === null) return { error: "Feature Studio deleted list galat hai (" + key + ")" };
+    out[key] = ids;
+  }
+  if (v.safeMode !== undefined) {
+    if (typeof v.safeMode !== "boolean") return { error: "Feature Studio safeMode galat hai" };
+    out.safeMode = v.safeMode;
+  }
+  return { featureStudio: out };
+}
+function storedFeatureStudio(v) {
+  // Stored settings were validated on save; re-validate defensively and
+  // drop only the broken list entries, never the whole studio.
+  if (!isPlainObject(v)) return {};
+  const whole = validateFeatureStudioInput(v);
+  if (whole.featureStudio) return whole.featureStudio;
+  const out = {};
+  for (const key of ["announcement", "toggles", "safeMode",
+      "blocksDeleted", "requestsDeleted", "codeBlocksDeleted"]) {
+    const one = validateFeatureStudioInput({ [key]: v[key] });
+    if (one.featureStudio && one.featureStudio[key] !== undefined) out[key] = one.featureStudio[key];
+  }
+  for (const key of ["blocks", "requests", "codeBlocks"]) {
+    if (!Array.isArray(v[key])) continue;
+    const kept = [], seen = new Set();
+    for (const item of v[key]) {
+      const one = validateFeatureStudioInput({ [key]: [item] });
+      const got = one.featureStudio && one.featureStudio[key] && one.featureStudio[key][0];
+      if (got && !seen.has(got.id)) { seen.add(got.id); kept.push(got); }
+    }
+    out[key] = kept;
+  }
+  return out;
+}
+function mergeFeatureStudioForSave(prev, picked, baseUpdatedAt, prevUpdatedAt) {
+  if (picked.featureStudio === undefined) return null;
+  const inc = picked.featureStudio;
+  const stored = storedFeatureStudio(isPlainObject(prev) ? prev.featureStudio : undefined);
+  const base = (typeof baseUpdatedAt === "number" && Number.isFinite(baseUpdatedAt)) ? baseUpdatedAt : null;
+  const fresh = base !== null && base >= (Number(prevUpdatedAt) || 0);
+  const stale = base !== null && base < (Number(prevUpdatedAt) || 0);
+  const mergeList = (storedList, incList, storedDel, incDel, max, label, staleAdd) => {
+    let deleted = [...(storedDel || [])];
+    for (const id of incDel || []) if (!deleted.includes(id)) deleted.push(id);
+    const map = new Map();
+    for (const item of storedList || []) if (!deleted.includes(item.id)) map.set(item.id, item);
+    if (incList !== undefined) {
+      for (const item of incList) {
+        if (deleted.includes(item.id)) {
+          if (fresh && incDel !== undefined && !incDel.includes(item.id)) {
+            deleted = deleted.filter((id) => id !== item.id); // deliberate re-add on a fresh save
+            map.set(item.id, item);
+          }
+          continue; // tombstone wins over every stale/partial save
+        }
+        if (map.has(item.id)) {
+          if (stale) continue; // newer stored entry wins over a stale copy
+          const merged = { ...item };
+          if ("img" in merged && !merged.img && map.get(item.id).img && !fresh)
+            merged.img = map.get(item.id).img; // empty photo never wipes unless fresh
+          map.set(item.id, merged);
+        } else map.set(item.id, stale && staleAdd ? staleAdd(item) : item);
+      }
+    }
+    let result = [...map.values()].filter((item) => !deleted.includes(item.id));
+    if (result.length > max)
+      return { error: label + " zyada se zyada " + max + " ho sakte hain — pehle koi purana delete karein" };
+    if (!stale && Array.isArray(incList) && incList.length &&
+        result.every((item) => incList.some((x) => x.id === item.id))) {
+      const order = new Map(incList.map((item, i) => [item.id, i]));
+      result = result.slice().sort((a, b) => order.get(a.id) - order.get(b.id));
+    }
+    return { list: result, deleted: deleted.slice(0, 200) };
+  };
+  const blocks = mergeList(stored.blocks, inc.blocks, stored.blocksDeleted,
+    inc.blocksDeleted, FS_BLOCKS_MAX, "Feature blocks");
+  if (blocks.error) return blocks;
+  const requests = mergeList(stored.requests, inc.requests, stored.requestsDeleted,
+    inc.requestsDeleted, FS_REQUESTS_MAX, "Feature requests");
+  if (requests.error) return requests;
+  // A stale save may add a code block as a draft but can never publish it.
+  const codeBlocks = mergeList(stored.codeBlocks, inc.codeBlocks,
+    stored.codeBlocksDeleted, inc.codeBlocksDeleted, FS_CODE_BLOCKS_MAX,
+    "Code blocks", (item) => ({ ...item, on: false }));
+  if (codeBlocks.error) return codeBlocks;
+  const announcement = { on: false, text: "", link: "", ...(stored.announcement || {}),
+    ...(stale ? {} : (inc.announcement || {})) };
+  const toggles = { bundles: true, gift: true, naiAi: true, ...(stored.toggles || {}),
+    ...(stale ? {} : (inc.toggles || {})) };
+  const safeMode = stale
+    ? (typeof stored.safeMode === "boolean" ? stored.safeMode : false)
+    : (typeof inc.safeMode === "boolean" ? inc.safeMode
+      : (typeof stored.safeMode === "boolean" ? stored.safeMode : false));
+  return { featureStudio: { announcement, toggles,
+    blocks: blocks.list, blocksDeleted: blocks.deleted,
+    requests: requests.list, requestsDeleted: requests.deleted,
+    codeBlocks: codeBlocks.list, codeBlocksDeleted: codeBlocks.deleted,
+    safeMode } };
+}
+
+
+/* ---------- stale settings save guard (2026-12-17) ----------
+   POST /api/admin/settings with baseUpdatedAt OLDER than the stored
+   settings updatedAt is a STALE save: that Admin loaded its copy before
+   a newer save landed, so its whole-key values are old. Bundles,
+   featureStudio and wholesaleOn already merge (above); this guard covers
+   every other settings key, so an API-level stale save can never wipe
+   newer prices, photos or uploads either (the real Admin clients also
+   merge client-side, but the API must not rely on that).
+   Rules when stale, per sent key:
+   - Map keys (prices, dp, itemImg, catImg, secImg, stock, disc, del,
+     itemDesc, itemHidden, rvd, secOn, sectionState): merge per entry —
+     the stored value wins for every existing entry, the stale payload
+     may only ADD entries that do not exist yet. It can therefore never
+     lower a price, replace a photo, un-hide/un-delete a product or
+     drop entries by sending a short/empty map.
+   - Object keys (acct, bank, ship, sale, share, soc, gift, wh, madd):
+     merge per field the same way — stored fields win, only fields the
+     stored object does not have yet are added. wh.prices merges as a
+     map (wholesale prices protected entry by entry); madd.cats keeps
+     the category union in saveSettingsApi (stored category wins by
+     name, stale may add a category).
+   - Id-keyed arrays (pay by method id, coupons by code, newSecs by
+     section id): union — stored entries win, stale may add new ids.
+     A stale save still cannot change a payment destination: changing
+     acct.upi / bank / qr / an existing pay method is overwritten by
+     the stored copy before the step-up check, and ADDING a destination
+     (new pay method, a bank field that was blank) still needs the
+     step-up OTP, exactly like a fresh save.
+   - Scalar keys (qr, music) and any other shape (extra, rv, future
+     keys): the stored value wins whole when the key exists in stored
+     settings (a plain-object value merges per field like the object
+     keys). A key that is not stored yet is accepted as sent, so a
+     first save still materialises it even from a stale client.
+   A FRESH save (baseUpdatedAt >= stored updatedAt) replaces every sent
+   key exactly, as before — that is how prices/photos are changed or
+   cleared on purpose. NO baseUpdatedAt (or a non-numeric one) is the
+   legacy behaviour, unchanged: exact replace, no guard. Admin should
+   always send the updatedAt it loaded as baseUpdatedAt.
+   The stale-save response carries {stale:true, settings:{...merged
+   sent keys}} so the client adopts exactly what was stored. */
+const STALE_MAP_KEYS = new Set(["prices", "dp", "itemImg", "catImg", "secImg",
+  "stock", "disc", "del", "itemDesc", "itemHidden", "rvd", "secOn", "sectionState"]);
+const STALE_OBJECT_KEYS = new Set(["acct", "bank", "ship", "sale", "share",
+  "soc", "gift", "wh", "madd"]);
+const STALE_HANDLED_KEYS = new Set(["bundles", "bundlesDeleted",
+  "featureStudio", "wholesaleOn"]); // own merge/guard above
+function staleEntryId(key, entry) {
+  if (key === "pay") return isPlainObject(entry) && typeof entry.id === "string" ? entry.id : "";
+  if (key === "coupons") return isPlainObject(entry) && typeof entry.code === "string"
+    ? entry.code.trim().toUpperCase() : "";
+  if (key === "newSecs") {
+    if (Array.isArray(entry)) return String(entry[0] || "");
+    return isPlainObject(entry) ? String(entry.id || "") : "";
+  }
+  return "";
+}
+function mergeStaleSettingsForSave(prev, picked) {
+  for (const k of Object.keys(picked)) {
+    if (STALE_HANDLED_KEYS.has(k)) continue;
+    if (!Object.prototype.hasOwnProperty.call(prev, k) || prev[k] === undefined)
+      continue; // not stored yet: first save materialises it
+    const stored = prev[k], incoming = picked[k];
+    if (k === "pay" || k === "coupons" || k === "newSecs") {
+      if (!Array.isArray(stored) || !Array.isArray(incoming)) { picked[k] = stored; continue; }
+      const merged = stored.slice();
+      const seen = new Set(merged.map((e) => staleEntryId(k, e)).filter(Boolean));
+      for (const e of incoming) {
+        const id = staleEntryId(k, e);
+        if (id && !seen.has(id)) { seen.add(id); merged.push(e); }
+      }
+      picked[k] = merged;
+      continue;
+    }
+    const fieldMerge = STALE_MAP_KEYS.has(k) || STALE_OBJECT_KEYS.has(k) ||
+      (isPlainObject(stored) && isPlainObject(incoming));
+    if (fieldMerge && isPlainObject(stored) && isPlainObject(incoming)) {
+      const merged = { ...incoming, ...stored }; // stored wins per entry/field
+      if (k === "wh" && (isPlainObject(stored.prices) || isPlainObject(incoming.prices)))
+        merged.prices = { ...(isPlainObject(incoming.prices) ? incoming.prices : {}),
+          ...(isPlainObject(stored.prices) ? stored.prices : {}) };
+      // madd.cats was already union-merged in saveSettingsApi; keep that
+      // result, not the plain field merge, which would drop a category
+      // the stale save legitimately added.
+      if (k === "madd" && Array.isArray(incoming.cats)) merged.cats = incoming.cats;
+      picked[k] = merged;
+      continue;
+    }
+    picked[k] = stored; // scalar/other shape: stored wins whole
+  }
+  return picked;
+}
+
 function pickSettings(input) {
   const out = {};
   if (!isPlainObject(input)) return out;
@@ -1022,6 +1798,10 @@ function pickSettings(input) {
     else if (k === "prices" || k === "dp") v = cleanNumberMap(v, 0, 10000000);
     else if (k === "sale" && isPlainObject(v)) v = { ...v, on: v.on === true, pct: clampNum(v.pct, 0, 100, 0), name: cleanStr(v.name, 120) };
     else if (k === "ship" && isPlainObject(v)) v = { fee: clampNum(v.fee, 0, 100000, 80), freeAbove: clampNum(v.freeAbove, 1, 1000000, 400) };
+    else if (k === "bundles") { const bv = validateBundlesInput(v); if (bv.error) continue; v = bv.bundles; }
+    else if (k === "bundlesDeleted") { const dv = validateBundlesDeletedInput(v); if (dv.error) continue; v = dv.deleted; }
+    else if (k === "wholesaleOn") { if (typeof v !== "boolean") continue; }
+    else if (k === "featureStudio") { const fv = validateFeatureStudioInput(v); if (fv.error) continue; v = fv.featureStudio; }
     else if (k === "coupons") v = (Array.isArray(v) ? v : []).filter(isPlainObject).slice(0, 100).map((c) => ({ code: cleanStr(c.code, 40), pct: clampNum(c.pct, 0, 100, 0) })).filter((c) => c.code);
     else if (k === "wh" && isPlainObject(v)) { v.moq = clampNum(v.moq, 1, 100000, 10); if (v.defPct !== undefined) v.defPct = clampNum(v.defPct, 0, 100, 30); if (isPlainObject(v.prices)) v.prices = cleanNumberMap(v.prices, 0, 10000000); }
     else if (k === "sectionState") {
@@ -1105,7 +1885,18 @@ function cataloguePriceChanges(prev, picked) {
 async function saveSettingsApi(req, body) {
   const a = adminSession(req, true); // mutating endpoint: refreshes idle
   if (!a) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
-  const picked = pickSettings(body && body.settings);
+  const rawSettings = body && body.settings;
+  if (isPlainObject(rawSettings) && rawSettings.wholesaleOn !== undefined && typeof rawSettings.wholesaleOn !== "boolean")
+    return { status: 400, body: { ok: false, error: "Wholesale on/off galat hai" } };
+  if (isPlainObject(rawSettings) && rawSettings.featureStudio !== undefined) {
+    const fv = validateFeatureStudioInput(rawSettings.featureStudio);
+    if (fv.error) return { status: 400, body: { ok: false, error: fv.error } };
+  }
+  if (isPlainObject(rawSettings) && (rawSettings.bundles !== undefined || rawSettings.bundlesDeleted !== undefined)) {
+    if (rawSettings.bundles !== undefined) { const bv = validateBundlesInput(rawSettings.bundles); if (bv.error) return { status: 400, body: { ok: false, error: bv.error } }; }
+    if (rawSettings.bundlesDeleted !== undefined) { const dv = validateBundlesDeletedInput(rawSettings.bundlesDeleted); if (dv.error) return { status: 400, body: { ok: false, error: dv.error } }; }
+  }
+  const picked = pickSettings(rawSettings);
   if (!Object.keys(picked).length) return { status: 400, body: { ok: false, error: "Koi setting nahi mili" } };
   // One coupon box, one meaning per code: a settings coupon may not reuse
   // a sale campaign's code (sale creation refuses the reverse too).
@@ -1116,6 +1907,48 @@ async function saveSettingsApi(req, body) {
   const prevAcct = (serverSettings.data || {}).acct;
   if (picked.acct && typeof picked.acct === "object" && !picked.acct.ownerEmail && prevAcct && prevAcct.ownerEmail) picked.acct = { ...picked.acct, ownerEmail: prevAcct.ownerEmail };
   const prev = serverSettings.data || {};
+  // Bundles: merge by id with tombstones (see mergeBundlesForSave), so a
+  // stale Admin save cannot wipe bundles/prices/photos and a deleted
+  // bundle stays deleted. baseUpdatedAt = the settings updatedAt the
+  // Admin loaded; it marks fresh vs stale saves.
+  const bundleMerge = mergeBundlesForSave(prev, picked, body && body.baseUpdatedAt, serverSettings.updatedAt);
+  if (bundleMerge && bundleMerge.error) return { status: 400, body: { ok: false, error: bundleMerge.error } };
+  if (bundleMerge) { picked.bundles = bundleMerge.bundles; picked.bundlesDeleted = bundleMerge.bundlesDeleted; }
+  // Wholesale visibility: absent = untouched (absent stored = ON). A
+  // stale save cannot flip a stored wholesaleOn back.
+  if (picked.wholesaleOn !== undefined && typeof prev.wholesaleOn === "boolean" &&
+      typeof (body && body.baseUpdatedAt) === "number" && body.baseUpdatedAt < serverSettings.updatedAt)
+    picked.wholesaleOn = prev.wholesaleOn;
+  // Feature Studio: merge by id with tombstones (see
+  // mergeFeatureStudioForSave), so a stale save cannot wipe blocks,
+  // requests or code blocks, and cannot publish code.
+  const fsMerge = mergeFeatureStudioForSave(prev, picked, body && body.baseUpdatedAt, serverSettings.updatedAt);
+  if (fsMerge && fsMerge.error) return { status: 400, body: { ok: false, error: fsMerge.error } };
+  if (fsMerge) picked.featureStudio = fsMerge.featureStudio;
+  // Categories (madd.cats, app shape {name,desc,img,items:[]}): a save
+  // that does not mention cats keeps the stored categories, and a stale
+  // save (old baseUpdatedAt) unions categories by name with the stored
+  // copy winning, so a new category is never wiped by an old client.
+  // A fresh save still replaces cats exactly (category delete by omission).
+  if (isPlainObject(picked.madd) && isPlainObject(prev.madd) && Array.isArray(prev.madd.cats)) {
+    if (picked.madd.cats === undefined) picked.madd = { ...picked.madd, cats: prev.madd.cats };
+    else if (Array.isArray(picked.madd.cats) && typeof (body && body.baseUpdatedAt) === "number" && body.baseUpdatedAt < serverSettings.updatedAt) {
+      const catName = (c) => String((c && c.name) || "").trim().toLowerCase();
+      const mergedCats = prev.madd.cats.slice(0, 200);
+      for (const c of picked.madd.cats) if (isPlainObject(c) && catName(c) && !mergedCats.some((x) => catName(x) === catName(c)) && mergedCats.length < 200) mergedCats.push(c);
+      picked.madd = { ...picked.madd, cats: mergedCats };
+    }
+  }
+  // Stale-save guard for every other key (see mergeStaleSettingsForSave):
+  // a save based on an old updatedAt merges into the stored settings
+  // instead of replacing whole keys, so newer prices/photos/uploads
+  // survive. Runs before the payment-destination check, so a stale
+  // acct/bank/qr/pay can never change where money goes (and adding a
+  // destination still needs step-up). Fresh saves (baseUpdatedAt current)
+  // and legacy saves (no/non-numeric baseUpdatedAt) replace exactly.
+  const staleSave = typeof (body && body.baseUpdatedAt) === "number" &&
+    Number.isFinite(body.baseUpdatedAt) && body.baseUpdatedAt < serverSettings.updatedAt;
+  if (staleSave) mergeStaleSettingsForSave(prev, picked);
   const destination = paymentDestinationChanges(prev, picked);
   if (destination.length && !consumeStepupToken(a.session, "payment-settings", body && body.stepupToken))
     return stepup403("payment-settings"); // NO part of this save is applied
@@ -1143,6 +1976,18 @@ async function saveSettingsApi(req, body) {
   }
   const actor = sessionActor(a.session, req);
   if (changedKeys.length) auditEvent("settings-save", "Settings save — badle keys: " + changedKeys.join(", "), actor); // keys only, no values
+  if (fsMerge) {
+    const prevCode = new Map((storedFeatureStudio(prev.featureStudio).codeBlocks || []).map((b) => [b.id, b.on === true]));
+    const nextCode = new Map((picked.featureStudio.codeBlocks || []).map((b) => [b.id, b.on === true]));
+    const publishChanges = [];
+    for (const [id, on] of nextCode) if (prevCode.get(id) !== on) publishChanges.push(id + "=" + (on ? "on" : "off"));
+    for (const id of prevCode.keys()) if (!nextCode.has(id)) publishChanges.push(id + "=deleted");
+    const prevSafe = isPlainObject(prev.featureStudio) && prev.featureStudio.safeMode === true;
+    if (prevSafe !== (picked.featureStudio.safeMode === true))
+      publishChanges.push("safeMode=" + (picked.featureStudio.safeMode ? "on" : "off"));
+    if (publishChanges.length)
+      auditEvent("feature-codeblocks", "Feature Studio code blocks publish state badla: " + publishChanges.slice(0, 20).join(", "), actor); // ids + on/off only, never code
+  }
   if (priceChanges.count) auditEvent("catalogue-price-change", "Catalogue price badli (" + priceChanges.count + ")" + (priceChanges.keys.length ? ": " + priceChanges.keys.join(", ") : ""), actor);
   if (delAdded.length) {
     const summary = "Product delete kiya (settings): " + delAdded.slice(0, 20).join(", ") + (delAdded.length > 20 ? " (+" + (delAdded.length - 20) + ")" : "");
@@ -1155,7 +2000,7 @@ async function saveSettingsApi(req, body) {
     auditEvent("payment-settings-change", summary, actor);
     sendSecurityAlert("payment-settings", summary, actor);
   }
-  return { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt } };
+  return { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, ...(staleSave ? { stale: true, settings: picked } : {}), ...(bundleMerge ? { bundles: picked.bundles, bundlesDeleted: picked.bundlesDeleted } : {}), ...(fsMerge ? { featureStudio: picked.featureStudio } : {}), ...(picked.wholesaleOn !== undefined ? { wholesaleOn: picked.wholesaleOn } : {}) } };
 }
 /* Non-blocking price warning (2026-12-15). NOT a server catalogue/quote and
    never a rejection: the customer has already paid manually, and Admin may
@@ -1207,7 +2052,7 @@ async function storeOrder(o, linkedCustomer) {
   if (serverOrders.find((x) => x.id === o.id)) return false;
   const c = isPlainObject(o.customer) ? o.customer : {};
   const saleSnap = orderSaleSnapshot(o); // checked, never blocking (see sale campaigns)
-  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => ({ k: cleanStr(x.k, 80), skey: stockKeyForItem(x) || "", name: cleanStr(x.name, 120), variant: cleanStr(x.variant, 80), qty: Math.min(999, Math.max(1, Math.floor(Number(x.qty) || 1))), price: Number(x.price) || 0, saleId: saleSnap.lineSaleIds[i] || "" })), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), state: cleanStr(c.state, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
+  const rec = { id: o.id, date: cleanStr(o.date, 40) || new Date().toISOString(), total: Number(o.total) || 0, method: cleanStr(o.method, 80), mid: cleanStr(o.mid, 40), stage: "placed", tier: cleanStr(o.tier, 20), subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, delivery: Number(o.delivery) || 0, shot: (o.mid === "cod" ? "" : cleanStr(o.shot, 250000)), utr: cleanStr(o.utr, 40), items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map((x, i) => storedOrderItem(x, saleSnap.lineSaleIds[i] || "")), customer: { name: cleanStr(c.name, 80), phone: cleanStr(c.phone, 20), email: cleanStr(c.email, 200), address: cleanStr(c.address, 300), city: cleanStr(c.city, 80), state: cleanStr(c.state, 80), pin: cleanStr(c.pin, 10), loginId: cleanStr((c.loginId || o.loginId || ""), 24) }, receivedAt: new Date().toISOString() };
   // Cancel/refund state is server-owned; client values are never copied.
   Object.assign(rec, { cancelledBy: "", cancelReasonCode: "", cancelReason: "", cancelNote: "", cancelledAt: "", stageBeforeCancel: "", refundStatus: "", refundAmount: 0, refundReference: "", refundSentAt: "" });
   // Account link is server-set from a valid customer session only. A
@@ -1246,8 +2091,19 @@ function publicSettings(req) {
   // without a valid Admin token. The shop frontend already blanks it, so this
   // changes nothing for customers; stored settings are not modified.
   const data = serverSettings.data || {};
-  if (requireAdmin(req) || !data.acct || typeof data.acct !== "object") return data;
-  return { ...data, acct: { ...data.acct, ownerEmail: "" } };
+  if (requireAdmin(req)) return data;
+  let out = data;
+  if (data.acct && typeof data.acct === "object") out = { ...out, acct: { ...data.acct, ownerEmail: "" } };
+  if (isPlainObject(data.featureStudio)) {
+    const fs = { ...data.featureStudio };
+    delete fs.requests; delete fs.requestsDeleted;
+    delete fs.blocksDeleted; delete fs.codeBlocksDeleted;
+    // safeMode is enforced here too: no code reaches the public site.
+    if (Array.isArray(fs.codeBlocks)) fs.codeBlocks = fs.safeMode === true ? []
+      : fs.codeBlocks.filter((b) => isPlainObject(b) && b.on === true);
+    out = { ...out, featureStudio: fs };
+  }
+  return out;
 }
 function trackOrderApi(req, url) {
   const id = String(url.searchParams.get("id") || "").trim();
@@ -1390,7 +2246,7 @@ function stageMail(rec, st) {
   const name = cleanStr(c.name, 80) || "customer";
   const id = cleanStr(rec.id, 40);
   const rs = (n) => "Rs. " + (Number(n) || 0).toLocaleString("en-IN");
-  const itemLines = (Array.isArray(rec.items) ? rec.items : []).map((x) => { const q = Math.max(1, Number(x.qty) || 1); const p = Number(x.price) || 0; return "- " + cleanStr(x.name, 120) + " x" + q + " @ " + rs(p) + " = " + rs(p * q); });
+  const itemLines = (Array.isArray(rec.items) ? rec.items : []).flatMap((x) => { const q = Math.max(1, Number(x.qty) || 1); const p = Number(x.price) || 0; return ["- " + cleanStr(x.name, 120) + " x" + q + " @ " + rs(p) + " = " + rs(p * q), ...bundlePackingLines(x)]; });
   const items = itemLines.join(NL);
   const sub = (rec.subtotal != null ? Number(rec.subtotal) : Number(rec.total)) || 0;
   const money = ["Subtotal: " + rs(sub), Number(rec.discount) > 0 ? "Discount: -" + rs(rec.discount) : "", "Delivery: " + (Number(rec.delivery) > 0 ? rs(rec.delivery) : "FREE"), "Total: " + rs(rec.total)].filter(Boolean);
@@ -1486,7 +2342,7 @@ async function notifyAdminStage(rec, st, pdfAtt) {
   const c = rec.customer || {};
   const id = cleanStr(rec.id, 40);
   const rs = (n) => "Rs. " + (Number(n) || 0).toLocaleString("en-IN");
-  const itemLines = (Array.isArray(rec.items) ? rec.items : []).map((x) => { const q = Math.max(1, Number(x.qty) || 1); const p = Number(x.price) || 0; return "- " + cleanStr(x.name, 120) + " x" + q + " @ " + rs(p) + " = " + rs(p * q); });
+  const itemLines = (Array.isArray(rec.items) ? rec.items : []).flatMap((x) => { const q = Math.max(1, Number(x.qty) || 1); const p = Number(x.price) || 0; return ["- " + cleanStr(x.name, 120) + " x" + q + " @ " + rs(p) + " = " + rs(p * q), ...bundlePackingLines(x)]; });
   const items = itemLines.join(NL);
   const sub = (rec.subtotal != null ? Number(rec.subtotal) : Number(rec.total)) || 0;
   const money = ["Subtotal: " + rs(sub), Number(rec.discount) > 0 ? "Discount: -" + rs(rec.discount) : "", "Delivery: " + (Number(rec.delivery) > 0 ? rs(rec.delivery) : "FREE"), "Total: " + rs(rec.total)].filter(Boolean);
@@ -1623,9 +2479,17 @@ function makeInvoicePDF(o) {
         });
         return y + 22;
       }
+      function bundleSubLines(it) { return bundlePackingLines(it).map((s) => s.trim()); }
       function tableRowHeight(it) {
         doc.font("Helvetica").fontSize(10.5);
-        return Math.max(20, Math.ceil(doc.heightOfString(String(it.name || "Item"), { width: 226 })) + 10);
+        let h = Math.ceil(doc.heightOfString(String(it.name || "Item"), { width: 226 })) + 10;
+        const subs = bundleSubLines(it);
+        if (subs.length) {
+          doc.font("Helvetica").fontSize(9);
+          for (const s of subs) h += Math.ceil(doc.heightOfString(s, { width: 226 })) + 2;
+          doc.font("Helvetica").fontSize(10.5);
+        }
+        return Math.max(20, h);
       }
       function tableRow(y, i, it, alt) {
         const rh = tableRowHeight(it); // full item name wraps: size/design at the end is never cut
@@ -1634,6 +2498,13 @@ function makeInvoicePDF(o) {
         const nm = String(it.name || "Item");
         doc.text(String(i + 1), COLS[0].x + 6, y + 5, { width: 22 });
         doc.text(nm, COLS[1].x + 6, y + 5, { width: 226 });
+        const subs = bundleSubLines(it);
+        if (subs.length) {
+          let sy = y + 5 + Math.ceil(doc.heightOfString(nm, { width: 226 })) + 2;
+          doc.fillColor(BROWN).font("Helvetica").fontSize(9);
+          for (const s of subs) { doc.text(s, COLS[1].x + 12, sy, { width: 220 }); sy += Math.ceil(doc.heightOfString(s, { width: 226 })) + 2; }
+          doc.fillColor(TEAL).font("Helvetica").fontSize(10.5);
+        }
         doc.text(String(it.qty || 1), COLS[2].x, y + 5, { width: 54, align: "right" });
         doc.text(rs(it.price), COLS[3].x, y + 5, { width: 81, align: "right" });
         doc.text(rs((Number(it.price) || 0) * (Number(it.qty) || 1)), COLS[4].x, y + 5, { width: 94, align: "right" });
@@ -1827,6 +2698,10 @@ function validateOrder(o) {
      the total would make the bill disagree with the payment. */
   const nkData = serverSettings.data || {};
   const nkWholesale = o.tier === "wholesaler" || mid === "wholesale";
+  if (nkWholesale && !wholesaleEnabled())
+    return bad("Wholesale abhi band hai — wholesale order nahi liya ja raha. Retail order kar sakte hain. Agar payment ho chuka hai to dobara payment na karein, Nai Kala se sampark karein.");
+  const bundleBad = validateBundleOrderLines(o, nkWholesale);
+  if (bundleBad) return bad(bundleBad);
   const nkShip = isPlainObject(nkData.ship) ? nkData.ship : {};
   const nkFee = nkShip.fee == null ? 80 : Math.max(0, Number(nkShip.fee) || 0);
   const nkFreeAbove = nkShip.freeAbove == null ? 400 : Math.max(1, Number(nkShip.freeAbove) || 400);
@@ -1989,6 +2864,7 @@ async function handleOrder(body, req) {
   (Array.isArray(o.items) ? o.items : []).slice(0, 50).forEach((x) => {
     const q = Math.max(1, Number(x.qty) || 1), p = Number(x.price) || 0;
     lines.push(`- ${cleanStr(x.name, 120)} x${q} @ ${p} = ${p * q}`);
+    for (const pl of bundlePackingLines(x)) lines.push(pl);
   });
   lines.push("Subtotal: " + String(Number(o.subtotal != null ? o.subtotal : o.total) || 0));
   if (Number(o.discount) > 0) lines.push("Discount: -" + String(Number(o.discount) || 0));
@@ -2022,7 +2898,7 @@ async function handleOrder(body, req) {
     clines.push("Status: " + billStatusLabel(o));
     if (o.utr) clines.push("UTR: " + cleanStr(o.utr, 40));
     clines.push("");
-    (Array.isArray(o.items) ? o.items : []).slice(0, 50).forEach((x) => { const q = Math.max(1, Number(x.qty) || 1), p = Number(x.price) || 0; clines.push("- " + cleanStr(x.name, 120) + " x" + q + " = Rs. " + (p * q)); });
+    (Array.isArray(o.items) ? o.items : []).slice(0, 50).forEach((x) => { const q = Math.max(1, Number(x.qty) || 1), p = Number(x.price) || 0; clines.push("- " + cleanStr(x.name, 120) + " x" + q + " = Rs. " + (p * q)); for (const pl of bundlePackingLines(x)) clines.push(pl); });
     clines.push("Subtotal: Rs. " + (Number(o.subtotal != null ? o.subtotal : o.total) || 0));
     if (Number(o.discount) > 0) clines.push("Discount: -Rs. " + (Number(o.discount) || 0));
     clines.push("Delivery: " + (Number(o.delivery) > 0 ? "Rs. " + (Number(o.delivery) || 0) : "FREE"));
@@ -3576,7 +4452,7 @@ http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
   const co = corsOrigin(req);
-  if (co) { res.setHeader("Access-Control-Allow-Origin", co); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-admin-token, x-customer-token"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); }
+  if (co) { res.setHeader("Access-Control-Allow-Origin", co); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-admin-token, x-customer-token, x-nk-gate"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); }
   const url = new URL(req.url, "http://x");
   try {
     if (url.pathname.startsWith("/api/")) {
@@ -3628,14 +4504,15 @@ http.createServer(async (req, res) => {
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
       if (!sameOrigin(req) && !co) return sendJson(res, { status: 403, body: { ok: false } }); // Origin "null" and unknown origins are rejected
       if (url.pathname === "/api/payments/razorpay/webhook") return sendJson(res, await razorpayWebhookApi(req)); // raw body: HMAC is over exact bytes
-      const BODY_LIMITS = { "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 8000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/refund-sent": 2000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000 };
+      const BODY_LIMITS = { "/api/admin/open-code": 2000, "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 8000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/refund-sent": 2000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000 };
       if (!(url.pathname in BODY_LIMITS)) return sendJson(res, { status: 404, body: { ok: false } });
       if (!/^application\/json\s*(;.*)?$/i.test(String(req.headers["content-type"] || "")))
         return sendJson(res, { status: 415, body: { ok: false, error: "Galat request" } });
       const parsed = await readJsonBody(req, BODY_LIMITS[url.pathname]);
       if (parsed.error) return sendJson(res, parsed.error);
       const body = parsed.body;
-      if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(body, clientIp(req)));
+      if (url.pathname === "/api/admin/open-code") return sendJson(res, openCodeApi(req, body));
+      if (url.pathname === "/api/otp/request") return sendJson(res, await requestOtp(body, clientIp(req), req));
       if (url.pathname === "/api/otp/verify") return sendJson(res, await verifyOtp(body, req));
       if (url.pathname === "/api/admin/login/status") return sendJson(res, await loginStatusApi(body, clientIp(req)));
       if (url.pathname === "/api/admin/login/review") return sendJson(res, await loginReviewApi(body));
