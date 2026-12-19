@@ -1013,7 +1013,7 @@ function persistOrders() { persistOrdersDurable(); }
 
 /* ---------- public settings store: Admin changes go live for all customers ---------- */
 const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
-const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "bundles", "bundlesDeleted", "wholesaleOn", "featureStudio"];
+const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "bundles", "bundlesDeleted", "wholesaleOn", "featureStudio"];
 let serverSettings = { updatedAt: 0, data: {} };
 try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
 async function persistSettingsDurable() { const local = writeLocalJson(SETTINGS_FILE, serverSettings, "settings"); if (!redisOn) return local; return redisSet(NK_REDIS.settings, JSON.stringify(serverSettings)); }
@@ -1701,7 +1701,7 @@ function mergeFeatureStudioForSave(prev, picked, baseUpdatedAt, prevUpdatedAt) {
    The stale-save response carries {stale:true, settings:{...merged
    sent keys}} so the client adopts exactly what was stored. */
 const STALE_MAP_KEYS = new Set(["prices", "dp", "itemImg", "catImg", "secImg",
-  "stock", "disc", "del", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "rvd", "secOn", "sectionState"]);
+  "stock", "disc", "del", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "rvd", "secOn", "sectionState"]);
 const STALE_OBJECT_KEYS = new Set(["acct", "bank", "ship", "sale", "share",
   "soc", "gift", "wh", "madd"]);
 const STALE_HANDLED_KEYS = new Set(["bundles", "bundlesDeleted",
@@ -1832,6 +1832,11 @@ function pickSettings(input) {
       if (!isPlainObject(v)) continue;
       const clean = {};
       for (const key of Object.keys(v).slice(0, 2000)) { const nk = stripControls(key, 120).trim(); if (nk && typeof v[key] === "string") { const t = stripControls(v[key], 120).trim(); if (t) clean[nk] = t; } }
+      v = clean;
+    } else if (k === "catDeleted") {
+      if (!isPlainObject(v)) continue;
+      const clean = {};
+      for (const key of Object.keys(v).slice(0, 500)) { const nk = stripControls(key, 120).trim(); if (nk) clean[nk] = { deletedAt: Math.max(0, Math.floor(Number(v[key] && v[key].deletedAt) || 0)) }; }
       v = clean;
     } else if (k === "itemHidden") {
       if (!isPlainObject(v)) continue;
