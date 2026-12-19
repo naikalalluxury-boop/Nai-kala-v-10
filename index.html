@@ -1358,7 +1358,7 @@ function nkSanitizeShop(t){
   if(Array.isArray(t.newSecs))t.newSecs=t.newSecs.filter(function(x){return Array.isArray(x)&&/^[A-Za-z0-9_-]{1,40}$/.test(String(x[0]||""))});
   return t;
 }
-var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden","itemCat","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
+var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
 function nkCachePick(t){var o={};if(t&&typeof t==="object")NK_CACHE_KEYS.forEach(function(k){if(t[k]!==undefined)o[k]=t[k]});return o}
 const ph=(src,alt)=>{src=nkSafeImg(src);return src?'<div class="ph"><img src="'+e(src)+'" alt="'+e(alt||"")+'" loading="lazy"></div>':'<div class="ph"><div class="nk-missing"><b>'+e(String(alt||"Nai Kala").trim())+'</b><small>Photo available nahi hai</small></div></div>'};
 const card=(c,x,i)=>`<div class="card pop" style="--d:${i*50}ms"><div class="tile">${ph(x.img,x.name)}</div><h3>${e(x.name)}</h3><span>${e(x.desc)}</span><b>${x.multi?"From ":""}₹${x.p}</b></div>`;
@@ -5492,7 +5492,7 @@ buildMenu();route();
 <script>
 /* ===== Live Admin Settings Sync (v10.7): Admin change -> sab customers ko live ===== */
 (function(){
-  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden","itemCat","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
+  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
   var fetching=false;
   
   
@@ -5510,6 +5510,11 @@ buildMenu();route();
       maddIt.forEach(function(a){ if(!a.item)return; var eci=window.nkEffCi?nkEffCi(a.ci,madd):a.ci; var fci=-1,fj=-1;
         D.cats.forEach(function(c,ci){ if(fci>=0)return; var j=c.items.findIndex(function(x){return x.name===a.item.name}); if(j>=0){fci=ci;fj=j;} });
         if(fci>=0){ var x=D.cats[fci].items[fj];
+          var _ov=(A.itemCatByName&&A.itemCatByName[x.name])||(x.__nkOrigKey&&A.itemCat&&A.itemCat[x.__nkOrigKey]);
+          if(!_ov&&eci>=0&&eci!==fci&&D.cats[eci]){
+            D.cats[fci].items.splice(fj,1);D.cats[eci].items.push(x);fci=eci;
+            x.__nkMaddCat=D.cats[eci].name;
+          }
           if(a.item.p!=null)x.p=a.item.p; if(a.item.dp!=null)x.dp=a.item.dp; if(a.item.desc!=null)x.desc=a.item.desc;
           var _h=5381,_s=a.item.img||""; for(var _i=0;_i<_s.length;_i++)_h=((_h*33)+_s.charCodeAt(_i))>>>0;
           if(x.nkImgH!==undefined&&_h!==x.nkImgH){ x.img=a.item.img; x.img0=a.item.img; x.nkImgH=_h; delete x.__fcMedia; }
@@ -8995,7 +9000,7 @@ if(typeof nkMapPlace==="function"){
 function applyPublicSettings(j){
   if(!j||!j.ok||!j.settings)return;
   var s=j.settings;
-  ["sectionState","itemDesc","itemHidden","itemCat","del","secOn","coupons","sale","ship","bundles","bundlesDeleted","wholesaleOn","featureStudio"].forEach(function(k){
+  ["sectionState","itemDesc","itemHidden","itemCat","itemCatByName","del","secOn","coupons","sale","ship","bundles","bundlesDeleted","wholesaleOn","featureStudio"].forEach(function(k){
     if(s[k]!==undefined)A[k]=s[k];else if(["bundles","bundlesDeleted","wholesaleOn","featureStudio"].indexOf(k)>=0)delete A[k]});
   if(j.updatedAt)A._settingsAt=j.updatedAt;
 }
@@ -10799,7 +10804,9 @@ window.nkCapCanvas=function(code){
 window.nkApplyItemCat=function(){
   try{
     if(typeof D==="undefined"||!Array.isArray(D.cats))return;
-    var map=(typeof A!=="undefined"&&A.itemCat&&typeof A.itemCat==="object")?A.itemCat:{};
+    var map={};
+    var _ic=(typeof A!=="undefined"&&A.itemCat&&typeof A.itemCat==="object")?A.itemCat:{};
+    Object.keys(_ic).forEach(function(k){map[k]=_ic[k]});
     function targetCat(name){
       var tn=(window.NK_CAT_MERGE&&NK_CAT_MERGE[name])||name;
       var c=D.cats.filter(function(x){return x.name===tn})[0];
@@ -10817,6 +10824,12 @@ window.nkApplyItemCat=function(){
     var byKey={};
     D.cats.forEach(function(c,ci){(c.items||[]).forEach(function(x,j){
       byKey[x.__nkOrigKey||(ci+"-"+j)]={x:x,cat:c};});});
+    /* madd item naam se shift hota hai (position badal sakti hai) */
+    var _bn=(typeof A!=="undefined"&&A.itemCatByName&&typeof A.itemCatByName==="object")?A.itemCatByName:{};
+    Object.keys(_bn).forEach(function(nm){
+      D.cats.forEach(function(c,ci){(c.items||[]).forEach(function(x,j){
+        if(String(x.name)===nm)map[x.__nkOrigKey||(ci+"-"+j)]=_bn[nm];});});
+    });
     Object.keys(map).forEach(function(key){
       var rec=byKey[key];if(!rec)return;
       var tc=targetCat(String(map[key]||""));
@@ -10834,7 +10847,7 @@ window.nkApplyItemCat=function(){
           var oc=D.cats[oci];
           /* sirf wahi item wapas jo sach me doosri category me gaya tha;
              orig key kabhi delete mat karo, warna agla item shift ho jayega */
-          if(oc&&oc!==c&&oci!==ci){
+          if(oc&&oc!==c&&oci!==ci&&x.__nkMaddCat!==c.name){
             c.items.splice(c.items.indexOf(x),1);
             oc.items.push(x);
           }
