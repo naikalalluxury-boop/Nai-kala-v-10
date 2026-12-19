@@ -1520,7 +1520,7 @@ function nkCartDisplayName(c){
   }catch(_){return nkVarClean(c&&c.name)}
 }
 
-const isDelItem=(s,ci,j)=>{try{var k=nkSkey(s,ci,j);return !!k&&!!((A.del&&A.del[k])||(A.itemHidden&&A.itemHidden[k]===true)||(window.__nkDeleted&&window.__nkDeleted[k]))}catch(_){return false}};
+const isDelItem=(s,ci,j)=>{try{var k=nkSkey(s,ci,j);var _x=null;try{_x=catsOf(s)[ci].items[j]}catch(_){}var k2=(s==="marbles"&&_x&&_x.__nkOrigKey)?_x.__nkOrigKey:k;return !!k&&!!((A.del&&(A.del[k]||A.del[k2]))||(A.itemHidden&&(A.itemHidden[k]===true||A.itemHidden[k2]===true))||(window.__nkDeleted&&(window.__nkDeleted[k]||window.__nkDeleted[k2])))}catch(_){return false}};
 const visCount=(s,ci)=>{try{return catsOf(s)[ci].items.filter(function(x,j){return !isDelItem(s,ci,j)}).length}catch(_){return 0}};
 const dpct_old=(s,ci,ii)=>+(A.disc[s+"|"+ci+"|"+ii]||A.disc[s+"|"+ci]||0);
 const eff_old=(s,ci,ii)=>Math.round(catsOf(s)[ci].items[ii].p*(100-dpct(s,ci,ii))/100);
@@ -1758,7 +1758,7 @@ A.acct.ownerEmail=A.acct.ownerEmail||"";
 A.pay=(Array.isArray(A.pay)&&A.pay.length?A.pay:[{id:"upi",name:"Pay through UPI / QR",on:true,off:"UPI abhi band hai — kripya doosra option chuniye."},{id:"bank",name:"Bank Transfer (NEFT / IMPS)",on:true,off:"Bank transfer filhal available nahi hai."},{id:"cod",name:"Cash on Delivery",on:false,off:"Cash on Delivery filhal off hai — kripya online pay kijiye."},{id:"razorpay",name:"Razorpay (Card / UPI / NetBanking)",on:false,off:"Razorpay se payment filhal off hai — kripya doosra option chuniye.",link:""}]);
 if(!A.payMig){A.payMig=1;if(!A.pay.some(m=>m.id=="razorpay"))A.pay.push({id:"razorpay",name:"Razorpay (Card / UPI / NetBanking)",on:false,off:"Razorpay se payment filhal off hai — kripya doosra option chuniye.",link:""});const _c=A.pay.find(m=>m.id=="cod");if(_c)_c.on=false;save()}
 D.cats.forEach((c,ci)=>{if(A.catImg&&A.catImg["marbles|"+ci])c.img=A.catImg["marbles|"+ci];c.items.forEach((x,ii)=>{x.orig=1;const k=ci+"-"+ii;if(A.dp[k]!=null)x.dp=+A.dp[k];if(A.itemImg&&A.itemImg[k])x.img=A.itemImg[k]})});
-window.NK_CAT_MERGE={"Tea coaster Makrana marble":"Tea coaster and stands","Jewellery box magic stone and painting":"glass,jewellery box,plate,onyx","Pen stand all type":"Decorators"};
+window.NK_CAT_MERGE={"Tea coaster Makrana marble":"Tea coaster and stands","Jewellery box magic stone and painting":"glass,jewellery box,plate,onyx","Pen stand all type":"Decorators","Decoraters":"Decorators","glass,jewllery box,plate,onyx":"glass,jewellery box,plate,onyx"};
 window.nkEffCi=function(ci,maddCats){try{var src=(maddCats||[])[ci-9];if(src){var tn=NK_CAT_MERGE[src.name]||src.name;var ti=D.cats.findIndex(function(x){return x.name===tn});if(ti>=0)return ti;}}catch(_){}return ci;};
 window.nkMergedItemPos=function(ci,ii){try{var eci=nkEffCi(ci,A.madd.cats);if(eci===ci)return null;var src=(A.madd.items||[]).filter(function(a){return a.ci===ci});var a=src[ii];var j=a?(D.cats[eci].items||[]).findIndex(function(x){return x.name===a.item.name}):-1;return{ci:eci,j:j};}catch(_){return null}};
 window.nkRemapMergedCart=function(){try{(A.cart||[]).forEach(function(c){var pp=String(c.k||"").split("|");if(pp[0]!=="marbles")return;var mp=nkMergedItemPos(+pp[1],+pp[2]);if(mp&&mp.j>=0)c.k="marbles|"+mp.ci+"|"+mp.j;});}catch(_){}};
@@ -5500,12 +5500,12 @@ buildMenu();route();
   
   
   function applyPricesToD(){try{if(window.nkApplyItemCat)nkApplyItemCat()}catch(_){}window._nkAdded=window._nkAdded||{cats:{},secs:{},items:{}};
-    try{ D.cats.forEach(function(c,ci){ c.items.forEach(function(x,ii){ var k=ci+"-"+ii; if(A.prices&&A.prices[k]!=null) x.p=+A.prices[k]; if(A.dp&&A.dp[k]!=null) x.dp=+A.dp[k]; if(A.itemImg&&A.itemImg[k]) x.img=A.itemImg[k]; }); if(A.catImg&&A.catImg["marbles|"+ci]) c.img=A.catImg["marbles|"+ci]; }); }catch(_){} try{ if(A.catImg) Object.keys(A.extra||{}).forEach(function(s){ if(Array.isArray(A.extra[s])) A.extra[s].forEach(function(c,ci){ if(A.catImg[s+"|"+ci]) c.img=A.catImg[s+"|"+ci]; }); }); }catch(_){}
+    try{ D.cats.forEach(function(c,ci){ c.items.forEach(function(x,ii){ var k=x.__nkOrigKey||(ci+"-"+ii); if(A.prices&&A.prices[k]!=null) x.p=+A.prices[k]; if(A.dp&&A.dp[k]!=null) x.dp=+A.dp[k]; if(A.itemImg&&A.itemImg[k]) x.img=A.itemImg[k]; }); if(A.catImg&&A.catImg["marbles|"+ci]) c.img=A.catImg["marbles|"+ci]; }); }catch(_){} try{ if(A.catImg) Object.keys(A.extra||{}).forEach(function(s){ if(Array.isArray(A.extra[s])) A.extra[s].forEach(function(c,ci){ if(A.catImg[s+"|"+ci]) c.img=A.catImg[s+"|"+ci]; }); }); }catch(_){}
     try{
       var madd=(A.madd&&A.madd.cats)||[], maddIt=(A.madd&&A.madd.items)||[];
       // added marble categories: add new, drop ones the admin deleted
       madd.forEach(function(c){ if(window.NK_CAT_MERGE&&NK_CAT_MERGE[c.name])return; if(!D.cats.some(function(x){return x.name===c.name})){ D.cats.push(c); _nkAdded.cats[c.name]=1; } });
-      D.cats=D.cats.filter(function(x){ return !_nkAdded.cats[x.name] || madd.some(function(c){return c.name===x.name}); });
+      D.cats=D.cats.filter(function(x){ return !_nkAdded.cats[x.name] || madd.some(function(c){return c.name===x.name}) || (x.items||[]).some(function(it){return it.__nkOrigKey}); });
       // added marble items: add new, drop ones the admin deleted
       maddIt.forEach(function(a){ if(!a.item)return; var eci=window.nkEffCi?nkEffCi(a.ci,madd):a.ci; var fci=-1,fj=-1;
         D.cats.forEach(function(c,ci){ if(fci>=0)return; var j=c.items.findIndex(function(x){return x.name===a.item.name}); if(j>=0){fci=ci;fj=j;} });
@@ -5518,12 +5518,13 @@ buildMenu();route();
       if(window.nkRemapMergedCart)nkRemapMergedCart();
       D.cats.forEach(function(c,ci){ c.items=c.items.filter(function(x){ var k=ci+"|"+x.name; return !_nkAdded.items[k] || maddIt.some(function(a){return a.item&&a.item.name===x.name}); }); });
     }catch(_){}
-    try{ D.cats.forEach(function(c,ci){ c.items.forEach(function(x,ii){ var k=ci+"-"+ii; if(A.prices&&A.prices[k]!=null) x.p=+A.prices[k]; if(A.dp&&A.dp[k]!=null) x.dp=+A.dp[k]; if(A.itemImg&&A.itemImg[k]) x.img=A.itemImg[k]; }); if(A.catImg&&A.catImg["marbles|"+ci]) c.img=A.catImg["marbles|"+ci]; }); }catch(_){}
+    try{ D.cats.forEach(function(c,ci){ c.items.forEach(function(x,ii){ var k=x.__nkOrigKey||(ci+"-"+ii); if(A.prices&&A.prices[k]!=null) x.p=+A.prices[k]; if(A.dp&&A.dp[k]!=null) x.dp=+A.dp[k]; if(A.itemImg&&A.itemImg[k]) x.img=A.itemImg[k]; }); if(A.catImg&&A.catImg["marbles|"+ci]) c.img=A.catImg["marbles|"+ci]; }); }catch(_){}
     try{
       var ns=A.newSecs||[];
       ns.forEach(function(s){ if(!D.secs.some(function(x){return x[0]==s[0]})){ D.secs.push(s); _nkAdded.secs[s[0]]=1; } });
       D.secs=D.secs.filter(function(x){ return !_nkAdded.secs[x[0]] || ns.some(function(s){return s[0]==x[0]}); });
     }catch(_){}
+    try{ if(window.nkApplyItemCat) nkApplyItemCat(); }catch(_){}
   }
   function safePage(){ var h=location.hash||"#/"; return !(h.indexOf("#/billing")===0||h.indexOf("#/done")===0||h.indexOf("#/me")===0||h.indexOf("#/wholesale")===0); }
   function writeLocal(){ try{ localStorage.setItem("nkShopCache", JSON.stringify(nkCachePick(A))); }catch(_){} }
@@ -10803,9 +10804,15 @@ window.nkApplyItemCat=function(){
       var tn=(window.NK_CAT_MERGE&&NK_CAT_MERGE[name])||name;
       var c=D.cats.filter(function(x){return x.name===tn})[0];
       if(!c){c={name:tn,desc:"",img:"",items:[]};D.cats.push(c);
-        if(window._nkAdded)_nkAdded.cats[tn]=1;}
+        /* shift-target category: _nkAdded me mat daalo, warna settings sync
+           cleanup is category ko item samet hata deta hai */}
       return c;
     }
+    /* pehli baar har item ko uski asli (orig) key do — warna shift ke baad
+       position badalne se agla item bhi wahi key pakad kar shift ho jata hai */
+    if(!window.__nkOrigAssigned){window.__nkOrigAssigned=1;
+      D.cats.forEach(function(c,ci){(c.items||[]).forEach(function(x,j){
+        if(!x.__nkOrigKey)x.__nkOrigKey=ci+"-"+j;});});}
     /* pehle snapshot: key -> item (moved item apni orig key yaad rakhta hai) */
     var byKey={};
     D.cats.forEach(function(c,ci){(c.items||[]).forEach(function(x,j){
@@ -10820,16 +10827,17 @@ window.nkApplyItemCat=function(){
       if(tc.items.indexOf(rec.x)<0)tc.items.push(rec.x);
     });
     /* shift hataya gaya ho to item apni purani category me wapas */
-    D.cats.forEach(function(c){
+    D.cats.forEach(function(c,ci){
       (c.items||[]).slice().forEach(function(x){
         if(x.__nkOrigKey&&!map[x.__nkOrigKey]){
           var oci=+String(x.__nkOrigKey).split("-")[0];
           var oc=D.cats[oci];
-          if(oc&&oc!==c){
+          /* sirf wahi item wapas jo sach me doosri category me gaya tha;
+             orig key kabhi delete mat karo, warna agla item shift ho jayega */
+          if(oc&&oc!==c&&oci!==ci){
             c.items.splice(c.items.indexOf(x),1);
             oc.items.push(x);
           }
-          delete x.__nkOrigKey;
         }
       });
     });
