@@ -1315,7 +1315,7 @@ window.nkVC=function(key,params){try{if(window.__nkLastVC===key)return;window.__
     <svg class="emb" viewBox="0 0 64 72" aria-hidden="true"><use href="#emblem"/></svg>
     <span class="bt"><span class="bh dev gold">नई कला</span><span class="bl">NAI KALA</span><span class="bs">Marble Atelier</span></span>
   </a>
-  <div class="fl"><a href="#/">Collection</a><a href="#/kaarigari">Kaarigari</a><a href="#/contact">Order</a><a href="#/privacy">Privacy Policy</a><a href="#/cookies">Cookie Policy</a><a href="#/terms">Terms of Service</a><a href="#/refund">Refund &amp; Return Policy</a><a href="#/help">Help Centre</a><a href="/shop/">All designs</a><a href="/category/diya/">Diya</a><a href="/category/watch/">watch</a><a href="/category/decorators/">Decorators</a><a href="/category/monument/">monument</a><a href="/category/tea-coaster-and-stands/">Tea coaster and stands</a><a href="/category/murti/">Murti</a><a href="/category/animals/">Animals</a><a href="/category/glass-jewellery-box-plate-onyx/">glass,jewellery box,plate,onyx</a><a href="/category/expensive-item/">Expensive item</a><a href="javascript:void(0)" onclick="if(window.nkCookiePreferences)nkCookiePreferences();return false">Cookie preferences</a></div>
+  <div class="fl"><a href="#/">Collection</a><a href="#/kaarigari">Kaarigari</a><a href="#/contact">Order</a><a href="#/privacy">Privacy Policy</a><a href="#/cookies">Cookie Policy</a><a href="#/terms">Terms of Service</a><a href="#/refund">Refund &amp; Return Policy</a><a href="#/help">Help Centre</a><a href="/shop/">All designs</a><a href="/category/diya/">Diya</a><a href="/category/marble-clock/">Marble Clock</a><a href="/category/home-decor/">Home Decor</a><a href="/category/monument/">Monument</a><a href="/category/tea-coaster-and-stands/">Tea Coaster and Stands</a><a href="/category/murti/">Murti</a><a href="/category/animals/">Animals</a><a href="/category/jewellery-box/">Jewellery Box</a><a href="/category/premium-collection/">Premium Collection</a><a href="javascript:void(0)" onclick="if(window.nkCookiePreferences)nkCookiePreferences();return false">Cookie preferences</a></div>
 <div class="nk-foot-blocks">
     <div class="nk-foot-block">
       <h4>Contact</h4>
@@ -1358,15 +1358,15 @@ function nkSanitizeShop(t){
   if(Array.isArray(t.newSecs))t.newSecs=t.newSecs.filter(function(x){return Array.isArray(x)&&/^[A-Za-z0-9_-]{1,40}$/.test(String(x[0]||""))});
   return t;
 }
-var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
+var NK_CACHE_KEYS=["orders","acct","coupons","music","prices","clicks","visits","secImg","extra","disc","qr","cart","applied","del","dp","sale","ship","share","stock","itemImg","madd","newSecs","secOn","soc","bank","pay","payMig","wh","whUsers","whSession","users","meSession","carts","gift","catImg","rv","rvd","_settingsAt","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","catName","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
 function nkCachePick(t){var o={};if(t&&typeof t==="object")NK_CACHE_KEYS.forEach(function(k){if(t[k]!==undefined)o[k]=t[k]});return o}
 const ph=(src,alt)=>{src=nkSafeImg(src);return src?'<div class="ph"><img src="'+e(src)+'" alt="'+e(alt||"")+'" loading="lazy"></div>':'<div class="ph"><div class="nk-missing"><b>'+e(String(alt||"Nai Kala").trim())+'</b><small>Photo available nahi hai</small></div></div>'};
 const card=(c,x,i)=>`<div class="card pop" style="--d:${i*50}ms"><div class="tile">${ph(x.img,x.name)}</div><h3>${e(x.name)}</h3><span>${e(x.desc)}</span><b>${x.multi?"From ":""}₹${x.p}</b></div>`;
 function body(cls){document.body.className=cls;scrollTo(0,0);try{renderSaleBanner()}catch(_){}}
 function home(){body("home");$("app").innerHTML='<section id="collection"><div class="head"><div class="orn"><i></i></div><h2>Explore Nai Foundation</h2><p>Apni pasand ka section chuniye.</p></div><div class="sec-grid">'+D.secs.map((x,i)=>`<a class="sec-card" style="--d:${i*90}ms" href="#/s/${x[0]}"><span class="sec-ic">${e(x[3]||"")}</span><h3>${e(x[1])}</h3><p>${e(x[2])}</p><em>Open →</em></a>`).join("")+"</div></section>"}
 function sec(id){const s=D.secs.find(x=>x[0]==id);if(!s)return home();body("inner");const cs=id=="marbles"?D.cats:[];
-$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / ${e(s[1])}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(s[1])}</h2><p>${e(s[2])}</p></div>`+(cs.length?'<div class="grid">'+cs.map((c,i)=>`<a class="card pop" style="--d:${i*70}ms" href="#/c/${D.cats.indexOf(c)}"><div class="tile">${ph(c.img,c.name)}</div><h3>${e(c.name)}</h3><span>${e(c.desc)}</span><b>${c.items.length} designs</b></a>`).join("")+"</div>":'<p class="soon">Jald aa raha hai — is section ki collection taiyar ho rahi hai.</p>')+"</section>"}
-function cat(i){const c=D.cats[i];body("inner");$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / <a href="#/s/marbles">Marbles</a> / ${e(c.name)}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(c.name)}</h2><p>${e(c.desc)}</p></div><div class="grid">`+c.items.map((x,j)=>card(c,x,j)).join("")+"</div></section>"}
+$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / ${e(s[1])}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(s[1])}</h2><p>${e(s[2])}</p></div>`+(cs.length?'<div class="grid">'+cs.map((c,i)=>`<a class="card pop" style="--d:${i*70}ms" href="#/c/${D.cats.indexOf(c)}"><div class="tile">${ph(c.img,nkCatDisplay(c.name))}</div><h3>${e(nkCatDisplay(c.name))}</h3><span>${e(c.desc)}</span><b>${c.items.length} designs</b></a>`).join("")+"</div>":'<p class="soon">Jald aa raha hai — is section ki collection taiyar ho rahi hai.</p>')+"</section>"}
+function cat(i){const c=D.cats[i];body("inner");$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / <a href="#/s/marbles">Marbles</a> / ${e(nkCatDisplay(c.name))}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(nkCatDisplay(c.name))}</h2><p>${e(c.desc)}</p></div><div class="grid">`+c.items.map((x,j)=>card(c,x,j)).join("")+"</div></section>"}
 function route(){const p=(location.hash||"#/").split("/");if(p[1]=="s")sec(p[2]);else if(p[1]=="c")cat(+p[2]);else{home();const a=["kaarigari","contact","collection"].includes(p[1])?document.getElementById(p[1]):null;if(a)a.scrollIntoView()}}
 let A={orders:[],
 acct:{phone:"+91 83687 00294",wa:"+91 83687 00294",email:"adminnaikala8@gmail.com",upi:"8368700294@axl",address:""},coupons:[],music:15,prices:{},clicks:{},visits:0,secImg:{}};
@@ -1583,7 +1583,9 @@ function nkNorm(s){
    still work because nkNorm turns दिया/शिव/मूर्ति into diya/shiv/murti. */
 function nkHayOf(name,cat,desc){
   var sizes=(String(desc||"").toLowerCase().match(/\b\d+(?:\.\d+)?\s*(?:inch|cm|ft|feet)?\b/g)||[]).join(" ");
-  return [name||"",cat||"",sizes].join(" | ");
+  var _cd=(typeof nkCatDisplay==="function")?nkCatDisplay(cat):(cat||"");
+  var _ca=(typeof nkCatAlias==="function")?nkCatAlias(cat):"";
+  return [name||"",_cd+" "+_ca+" "+(cat||""),sizes].join(" | ");
 }
 /* Letter-by-letter search: the letters typed must occur together, in the
    same order, in the product name (or its category / alias / size), so the
@@ -1633,7 +1635,7 @@ function secGridHTML(id,q){
   if(!t){
     return {
       sug:"",
-      grid:'<div class="grid nk-catgrid">'+cs.map((c,i)=>({c:c,i:i})).filter(function(o){return !nkCatGone(id,o.c,o.i)}).map(function(o){var c=o.c,i=o.i;return `<a class="card pop nk-row" style="--d:${i*70}ms;text-decoration:none;color:inherit" href="#/c/${id}/${i}"><div class="nk-row-img">${ph(c.img,c.name)}</div><div class="nk-row-info"><h3>${e(c.name)}</h3><span>${e(c.desc||"")}</span><b>${visCount(id,i)} designs</b></div></a>`}).join("")+"</div>"
+      grid:'<div class="grid nk-catgrid">'+cs.map((c,i)=>({c:c,i:i})).filter(function(o){return !nkCatGone(id,o.c,o.i)}).map(function(o){var c=o.c,i=o.i;return `<a class="card pop nk-row" style="--d:${i*70}ms;text-decoration:none;color:inherit" href="#/c/${id}/${i}"><div class="nk-row-img">${ph(c.img,nkCatDisplay(c.name))}</div><div class="nk-row-info"><h3>${e(nkCatDisplay(c.name))}</h3><span>${e(c.desc||"")}</span><b>${visCount(id,i)} designs</b></div></a>`}).join("")+"</div>"
     };
   }
   const hits=[];
@@ -1687,10 +1689,10 @@ murti:'<svg viewBox="0 0 24 24"><path d="M12 21c-4 0-6.5-2.5-6.5-6.5 0-4.5 3-6 3
 animals:'<svg viewBox="0 0 24 24"><path d="M7 20v-5.5C5.6 13.6 5 12.2 5 10.5A5.5 5.5 0 0 1 10.5 5c3 0 4 1.6 5.6 2.2 1.9.8 2.9 2.3 2.9 4.8 0 1.9-.8 3-2 3.6V20"/><path d="M5 10.5C3.9 12 3.5 14 4 16c.3 1.2 1.4 1.6 2.2 1M13 20v-4"/></svg>',
 glassjewlleryboxplateonyx:'<svg viewBox="0 0 24 24"><path d="M4 10.5 12 5l8 5.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M4 10.5h16M12 5v5.5"/></svg>',
 expensiveitem:'<svg viewBox="0 0 24 24"><path d="M7 5h10l3.5 5L12 20 3.5 10z"/><path d="M3.5 10h17M12 20 8.5 10 12 5l3.5 5L12 20"/></svg>'};
-function nkFb2Icon(name){try{var k=String(name||"").toLowerCase().replace(/[^a-z0-9]/g,"");if(NK_FB2_ICONS[k])return NK_FB2_ICONS[k];if(k.indexOf("glass")===0||k.indexOf("jewllery")>=0||k.indexOf("jewellery")>=0)return NK_FB2_ICONS.glassjewlleryboxplateonyx;if(k.indexOf("expensive")>=0)return NK_FB2_ICONS.expensiveitem;if(k.indexOf("tea")>=0||k.indexOf("coaster")>=0)return NK_FB2_ICONS.teacoasterandstands;return '<svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.6L20 10l-5.8 1.4L12 17l-2.2-5.6L4 10l5.8-1.4z"/></svg>'}catch(_){return ""}}
-function nkFb2CatPhoto(c){try{var src=(c&&c.img)||"";if(!src&&(c&&c.items))for(var k=0;k<c.items.length;k++){if(c.items[k]&&c.items[k].img){src=c.items[k].img;break}}src=nkSafeImg(src);if(src)return '<span class="nk-fb2-cat-ph"><img src="'+e(src)+'" alt="'+e(c.name||'')+'"></span>';return '<span class="nk-fb2-cat-ic">'+nkFb2Icon(c.name)+'</span>'}catch(_){try{return '<span class="nk-fb2-cat-ic">'+nkFb2Icon(c.name)+'</span>'}catch(__){return ""}}}
+function nkFb2Icon(name){try{var k=String(name||"").toLowerCase().replace(/[^a-z0-9]/g,"");if(NK_FB2_ICONS[k])return NK_FB2_ICONS[k];if(k==="marbleclock")return NK_FB2_ICONS.watch;if(k==="homedecor")return NK_FB2_ICONS.decoraters;if(k==="jewellerybox"||k.indexOf("glass")===0||k.indexOf("jewllery")>=0||k.indexOf("jewellery")>=0)return NK_FB2_ICONS.glassjewlleryboxplateonyx;if(k==="premiumcollection"||k.indexOf("expensive")>=0||k.indexOf("premium")>=0)return NK_FB2_ICONS.expensiveitem;if(k.indexOf("tea")>=0||k.indexOf("coaster")>=0)return NK_FB2_ICONS.teacoasterandstands;return '<svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.6L20 10l-5.8 1.4L12 17l-2.2-5.6L4 10l5.8-1.4z"/></svg>'}catch(_){return ""}}
+function nkFb2CatPhoto(c){try{var src=(c&&c.img)||"";if(!src&&(c&&c.items))for(var k=0;k<c.items.length;k++){if(c.items[k]&&c.items[k].img){src=c.items[k].img;break}}src=nkSafeImg(src);if(src)return '<span class="nk-fb2-cat-ph"><img src="'+e(src)+'" alt="'+e(nkCatDisplay(c.name||''))+'"></span>';return '<span class="nk-fb2-cat-ic">'+nkFb2Icon(nkCatDisplay(c.name))+'</span>'}catch(_){try{return '<span class="nk-fb2-cat-ic">'+nkFb2Icon(nkCatDisplay(c.name))+'</span>'}catch(__){return ""}}}
 function nkMoreSearch(){try{var s=document.getElementById("secSearch");if(!s)return;s.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(function(){try{s.focus({preventScroll:true})}catch(_){s.focus()}},450)}catch(_){}}
-function nkSecCatIconsHTML(id){try{var cs=catsOf(id);if(!cs.length)return "";return '<div class="nk-fb2-catgrid">'+cs.map(function(c,i){return {c:c,i:i}}).filter(function(o){return !nkCatGone(id,o.c,o.i)}).map(function(o){var c=o.c,i=o.i;return '<a class="nk-fb2-cat" href="#/c/'+id+'/'+i+'">'+nkFb2CatPhoto(c)+'<span class="nk-fb2-cat-name">'+e(c.name)+'</span></a>'}).join("")+'<a class="nk-fb2-cat" href="#/shop"><span class="nk-fb2-cat-ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg></span><span class="nk-fb2-cat-name">Many More</span></a></div>'}catch(_){return ""}}
+function nkSecCatIconsHTML(id){try{var cs=catsOf(id);if(!cs.length)return "";return '<div class="nk-fb2-catgrid">'+cs.map(function(c,i){return {c:c,i:i}}).filter(function(o){return !nkCatGone(id,o.c,o.i)}).map(function(o){var c=o.c,i=o.i;return '<a class="nk-fb2-cat" href="#/c/'+id+'/'+i+'">'+nkFb2CatPhoto(c)+'<span class="nk-fb2-cat-name">'+e(nkCatDisplay(c.name))+'</span></a>'}).join("")+'<a class="nk-fb2-cat" href="#/shop"><span class="nk-fb2-cat-ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg></span><span class="nk-fb2-cat-name">Many More</span></a></div>'}catch(_){return ""}}
 function nkSecBestHTML(){try{var picks=[["taj mahal","3 inch"],["taj mahal","6 inch"],["lotus diya",""],["elephant",""],["krishna",""]];var cards=picks.map(function(p){var f=nkFindBest(p[0],p[1]);return f?nkCard(f):""}).join("");if(!cards)return "";return '<div class="nk-fb2-best"><div class="nk-fb2-best-head"><h3>Our Chosen Designs</h3><p>Designs chosen by Nai Kala, not a sales ranking</p></div><div class="nk-fb2-best-row">'+cards+'</div></div>'}catch(_){return ""}}
 function nkStripCard(f){return nkCard(f)}
 function nkStripHTML(title,sub,items){if(!items||!items.length)return "";return '<div class="nk-strip"><div class="nk-strip-head"><h3>'+e(title)+'</h3><p>'+e(sub)+'</p></div><div class="nk-strip-row">'+items.map(nkStripCard).join("")+'</div></div>'}
@@ -1698,7 +1700,7 @@ function nkStripsHTML(){try{var all=[];catsOf("marbles").forEach(function(c,ci){
 function secV3(id){const s=D.secs.find(x=>x[0]==id);if(!s)return home();body("inner");const cs=catsOf(id);const r=(cs.length&&id!=="marbles")?secGridHTML(id,""):{sug:"",grid:""};
 $("app").innerHTML=(id==="marbles"&&secOnOf(id)?nkTopSearchHTML(id):"")+`<div class="crumb"><a href="#/">Home</a> / ${e(s[1])}</div><section${id==="marbles"?' class="nk-sec-fullbleed"':''}>${secImgOf(id)?`<div class="sc-cover"><img src="${e(secImgOf(id))}" alt="${e(s[1])}"></div>`:""}${id==="marbles"?'<div class="nk-fb2-hero"><div class="nk-fb2-arch">'+NK_FB2_LOGO+'<div class="nk-fb2-arch-cap">The Taj, in pure white marble</div><div class="nk-fb2-arch-sub">Agra · Handcrafted</div></div><h2>Handcrafted <em>White Marble</em></h2><p>'+e(s[2])+'</p><span class="nk-fb2-rule"></span></div>':'<div class="head"><div class="orn"><i></i></div><h2>'+e(s[1])+'</h2><p>'+e(s[2])+'</p></div>'}`+(id==="marbles"?nkSecCatIconsHTML(id)+nkWishRowHTML()+nkRecentHTML()+nkGiftSectionHTML()+nkSecBestHTML()+nkStripsHTML()+nkAmzMarblesHTML():"")+(id==="marbles"?(!secOnOf(id)?'<p class="soon">Sorry, there is no service right now<br><small>Is section mein abhi koi service nahi hai — jald aa raha hai.</small></p>':""):catStripHTML()+(!secOnOf(id)?'<p class="soon">Sorry, there is no service right now<br><small>Is section mein abhi koi service nahi hai — jald aa raha hai.</small></p>':cs.length?`<div class="catalog-tools"><input id="secSearch" class="catalog-search" type="search" placeholder="Search karein — jaise Shiv, शिव, Shivling, Shiv family, Ganesh, Diya..." oninput="secFilter('${id}',this.value)" onchange="nkSearchRecord(this.value);nkSearchExtrasSync('${id}')">${nkVoiceBtnHTML(id)}</div><div id="nkSearchExtras">${nkRecentSearchHTML(id)}</div><div id="secSug">${r.sug}</div><div id="secGrid">${r.grid}</div>`:'<p class="soon">Is section mein abhi koi item nahi hai — jald aa raha hai.</p>'))+"</section>"}
 function catV3(s,ci){const c=catsOf(s)[ci];if(!c)return home();const sn=D.secs.find(x=>x[0]==s)[1];body("inner");
-$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / <a href="#/s/${s}">${e(sn)}</a> / ${e(c.name)}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(c.name)}</h2><p>${e(c.desc||"")}</p></div><div class="grid">`+c.items.map((x,j)=>isDelItem(s,ci,j)?"":`<div class="card pop" style="--d:${j*50}ms"><div class="tile">${ph(x.img,x.name)}</div><h3>${e(x.name)}</h3><span>${e(x.desc||"")}</span>${priceHTML(s,ci,j)}<div class="nk-free-del">FREE delivery on orders ${R(shipFree())}+</div><br><button class="abtn" onclick="addCart('${s}',${ci},${j})">Add to cart</button> <button class="abtn nk-buy" onclick="buyNow('${s}',${ci},${j})">Buy Now</button></div>`).join("")+"</div></section>"}
+$("app").innerHTML=`<div class="crumb"><a href="#/">Home</a> / <a href="#/s/${s}">${e(sn)}</a> / ${e(nkCatDisplay(c.name))}</div><section><div class="head"><div class="orn"><i></i></div><h2>${e(nkCatDisplay(c.name))}</h2><p>${e(c.desc||"")}</p></div><div class="grid">`+c.items.map((x,j)=>isDelItem(s,ci,j)?"":`<div class="card pop" style="--d:${j*50}ms"><div class="tile">${ph(x.img,x.name)}</div><h3>${e(x.name)}</h3><span>${e(x.desc||"")}</span>${priceHTML(s,ci,j)}<div class="nk-free-del">FREE delivery on orders ${R(shipFree())}+</div><br><button class="abtn" onclick="addCart('${s}',${ci},${j})">Add to cart</button> <button class="abtn nk-buy" onclick="buyNow('${s}',${ci},${j})">Buy Now</button></div>`).join("")+"</div></section>"}
 function addCart(s,ci,j){const k=s+"|"+ci+"|"+j,x=catsOf(s)[ci].items[j],f=A.cart.find(c=>c.k==k);if(f)f.qty++;else A.cart.push({k,name:nkItemDisplayName(s,ci,j,x),price:eff(s,ci,j),qty:1});save();badge();toast2("Cart mein add ho gaya")}
 const cdisc=()=>{const c=A.coupons.find(c=>c.code==A.applied);return c?c.pct:0};
 const cartPrice=c=>{try{const p=(c.k||"").split("|");if(p.length<3)return c.price;const v=eff(p[0],+p[1],+p[2]);return (typeof v==="number"&&isFinite(v))?v:c.price}catch(e){return c.price}}; const subT=()=>A.cart.reduce((a,c)=>a+cartPrice(c)*c.qty,0),totT=()=>Math.round(subT()*(100-cdisc())/100);
@@ -1758,6 +1760,70 @@ A.acct.ownerEmail=A.acct.ownerEmail||"";
 A.pay=(Array.isArray(A.pay)&&A.pay.length?A.pay:[{id:"upi",name:"Pay through UPI / QR",on:true,off:"UPI abhi band hai — kripya doosra option chuniye."},{id:"bank",name:"Bank Transfer (NEFT / IMPS)",on:true,off:"Bank transfer filhal available nahi hai."},{id:"cod",name:"Cash on Delivery",on:false,off:"Cash on Delivery filhal off hai — kripya online pay kijiye."},{id:"razorpay",name:"Razorpay (Card / UPI / NetBanking)",on:false,off:"Razorpay se payment filhal off hai — kripya doosra option chuniye.",link:""}]);
 if(!A.payMig){A.payMig=1;if(!A.pay.some(m=>m.id=="razorpay"))A.pay.push({id:"razorpay",name:"Razorpay (Card / UPI / NetBanking)",on:false,off:"Razorpay se payment filhal off hai — kripya doosra option chuniye.",link:""});const _c=A.pay.find(m=>m.id=="cod");if(_c)_c.on=false;save()}
 D.cats.forEach((c,ci)=>{if(A.catImg&&A.catImg["marbles|"+ci])c.img=A.catImg["marbles|"+ci];c.items.forEach((x,ii)=>{x.orig=1;const k=ci+"-"+ii;if(A.dp[k]!=null)x.dp=+A.dp[k];if(A.itemImg&&A.itemImg[k])x.img=A.itemImg[k]})});
+
+/* ===== Category naam cleanup (2026-12-19): dikhne wala naam saaf,
+   internal naam/key purana hi rehta hai (shift/delete/cart/link safe).
+   Nayi category ka naam sirf Title Case me dikhega, andar jaisa likha
+   tha waisa hi save hoga. ===== */
+window.NK_CAT_DISPLAY={
+"watch":"Marble Clock",
+"Decorators":"Home Decor","Decoraters":"Home Decor",
+"monument":"Monument",
+"Tea coaster and stands":"Tea Coaster and Stands",
+"glass,jewellery box,plate,onyx":"Jewellery Box",
+"glass,jewllery box,plate,onyx":"Jewellery Box",
+"Expensive item":"Premium Collection",
+"Tea coaster Makrana marble":"Tea Coaster Makrana Marble",
+"Jewellery box magic stone and painting":"Jewellery Box Magic Stone and Painting",
+"Pen stand all type":"Pen Stand All Type",
+"Table lamp with Jali and Elephant grapes":"Table Lamp with Jali and Elephant Grapes"};
+window.nkCatBaseDisplay=function(name){
+  var n=String(name==null?"":name).trim();
+  if(!n)return n;
+  if(window.NK_CAT_DISPLAY[n])return window.NK_CAT_DISPLAY[n];
+  var low=n.toLowerCase();
+  for(var k in window.NK_CAT_DISPLAY){
+    if(k.toLowerCase()===low)return window.NK_CAT_DISPLAY[k];}
+  return n.replace(/\s+/g," ").replace(/\b[a-z]/g,function(c){
+    return c.toUpperCase();});
+};
+/* Admin se rakha gaya naya naam (A.catName). Internal naam wahi rehta
+   hai; Decorators/Decoraters jaisi spelling jodi me ek par rakha naam
+   doosri par bhi lagega, kyunki dono ka saaf naam ek hi hai. */
+window.nkCatNameOverride=function(name){
+  try{
+    var m=(typeof A!=="undefined"&&A&&A.catName&&typeof A.catName==="object")
+      ?A.catName:null;
+    if(!m)return "";
+    var n=String(name==null?"":name).trim();
+    if(!n)return "";
+    if(typeof m[n]==="string"&&m[n].trim())return m[n].trim();
+    var low=n.toLowerCase(),base=window.nkCatBaseDisplay(n);
+    for(var k in m){
+      if(typeof m[k]!=="string"||!m[k].trim())continue;
+      if(k.toLowerCase()===low)return m[k].trim();
+      if(window.nkCatBaseDisplay(k)===base)return m[k].trim();}
+  }catch(_){}
+  return "";
+};
+window.nkCatDisplay=function(name){
+  var ov=window.nkCatNameOverride(name);
+  if(ov)return ov;
+  return window.nkCatBaseDisplay(name);
+};
+/* purane + naye shabd dono search me kaam karein */
+window.nkCatAlias=function(name){
+  var d=window.nkCatBaseDisplay(name);
+  var _ov=window.nkCatNameOverride(name);
+  return (({"Marble Clock":"watch ghadi clock",
+    "Home Decor":"decorators decoraters home decor decoration",
+    "Jewellery Box":"glass jewellery jewllery box plate onyx",
+    "Premium Collection":"expensive premium collection",
+    "Monument":"monument monuments",
+    "Tea Coaster and Stands":"tea coaster stands stand",
+    "Diya":"diya deep","Murti":"murti idol",
+    "Animals":"animals animal"})[d]||"")+" "+d+" "+_ov;
+};
 window.NK_CAT_MERGE={"Tea coaster Makrana marble":"Tea coaster and stands","Jewellery box magic stone and painting":"glass,jewellery box,plate,onyx","Pen stand all type":"Decorators","Decoraters":"Decorators","glass,jewllery box,plate,onyx":"glass,jewellery box,plate,onyx"};
 
 /* Category delete (Admin): catDeleted tombstone wali KHALI category
@@ -2050,7 +2116,7 @@ function nkCompareToggle(s,ci,j){
 function nkCompareClear(){nkSaveKeys("nkCompare",[]);nkCompareSync();nkCompareView(true)}
 function nkCompareCol(f){
   var x=f.x,pr=eff(f.s,f.ci,f.j),off=dpct(f.s,f.ci,f.j),oos=nkOOS(f.s,f.ci,f.j);
-  var cn=(catsOf(f.s)[f.ci]||{}).name||"";
+  var cn=nkCatDisplay((catsOf(f.s)[f.ci]||{}).name||"");
   var desc=String(x.desc||"").trim()||((typeof rvDesc==="function")?rvDesc(f.s,f.ci,x):"");
   var mrp=whOn()?retailPrice(f.s,f.ci,f.j):x.p;
   return '<article class="nk-cmp-col">'
@@ -2149,7 +2215,7 @@ function nkFltSel(label,k,opts){
 }
 function nkShopView(keep){
   if(!keep)body("inner");
-  var cats=[["all","All categories"]].concat(catsOf("marbles").map(function(c,i){return [String(i),c.name]}));
+  var cats=[["all","All categories"]].concat(catsOf("marbles").map(function(c,i){return {c:c,i:i}}).filter(function(o){return !nkCatGone("marbles",o.c,o.i)}).map(function(o){return [String(o.i),nkCatDisplay(o.c.name)]}));
   $("app").innerHTML='<div class="crumb"><a href="#/">Home</a> / <a href="#/s/marbles">Marbles</a> / All Designs</div>'
     +'<section class="nk-block nk-mkt">'
     +nkMktHero("Nai Kala &middot; Marble Collection","Filter All Designs","Search the full collection by category, price, discount and availability. Prices are the live shop prices.")
@@ -2525,7 +2591,7 @@ function nkHelpView(){
 function nkCard(f,opt){
   opt=opt||{};
   var x=f.x,pr=eff(f.s,f.ci,f.j),q=nkStockQty(f.s,f.ci,f.j),oos=q!==null&&q<=0;
-  var cn=(catsOf(f.s)[f.ci]||{}).name||"";
+  var cn=nkCatDisplay((catsOf(f.s)[f.ci]||{}).name||"");
   var stock=nkStockBadge(f.s,f.ci,f.j);
   var del=whOn()?'<div class="nk-p-del">Wholesale rate · Har item par minimum '+(+A.wh.moq||10)+' pcs</div>'
     :'<div class="nk-p-del">FREE delivery on orders '+R(shipFree())+'+</div>';
@@ -2548,6 +2614,13 @@ function nkSecHead(t,sub,link){
 }
 function nkGrid(items,opt){
   if(!items||!items.length)return "";
+  var seen={},seenExact={};
+  items=items.filter(function(f){
+    var k=f.s+"|"+f.ci+"|"+f.j;
+    if(seen[k])return false;seen[k]=1;
+    try{var ek=String(f.x.name||"").trim().toLowerCase()+"|"+eff(f.s,f.ci,f.j)+"|"+(f.x.img||"");
+      if(seenExact[ek])return false;seenExact[ek]=1;}catch(_){}
+    return true;});
   return '<div class="nk-pgrid">'+items.map(function(f){return nkCard(f,opt)}).join("")+'</div>';
 }
 function nkHomeCreditHTML(){
@@ -3331,7 +3404,7 @@ document.body.insertAdjacentHTML("beforeend",'<div id="bot"><div id="bp" style="
 function botT(){const p=$("bp"),o=p.style.display=="none";p.style.display=o?"block":"none";$("bb").style.display=o?"none":"grid";if(o&&!$("bm").children.length){botSay(nkBT("Welcome to Nai Kala. I am <b>Nai AI</b>. I can help you find a product, track an order, or answer questions about payment and delivery.","नई कला में आपका स्वागत है। मैं <b>Nai AI</b> हूँ। मैं उत्पाद खोजने, ऑर्डर की स्थिति जानने तथा भुगतान और डिलीवरी संबंधी प्रश्नों में आपकी सहायता कर सकता हूँ।"));$("bc").innerHTML=[["शिव / Shiv","शिव"],["Under ₹1000","₹1000 ke andar"],["Track Order","Track order"],["Categories","Categories"],["Payment","Payment options"],["Delivery","Delivery"],["Contact","Contact"]].map(([lbl,val])=>`<button onclick="botAsk('${val}')">${lbl}</button>`).join("")}}
 function botSay(t,u){$("bm").insertAdjacentHTML("beforeend",`<div class="${u?"mu":"mb"}">${t}</div>`);$("bm").scrollTop=1e9}
 function botAsk(t){$("bt").value=t;botSend()}
-function allP(){const L=[];D.secs.filter(s=>secOnOf(s[0])).forEach(s=>catsOf(s[0]).forEach((c,ci)=>c.items.forEach((x,j)=>{if(!isDelItem(s[0],ci,j))L.push({n:x.name,f:eff(s[0],ci,j),p:x.p,l:`#/c/${s[0]}/${ci}`,c:c.name,d:x.desc||"",h:c.hindi||"",img:x.img||""})} )));return L}
+function allP(){const L=[];D.secs.filter(s=>secOnOf(s[0])).forEach(s=>catsOf(s[0]).forEach((c,ci)=>c.items.forEach((x,j)=>{if(!isDelItem(s[0],ci,j))L.push({n:x.name,f:eff(s[0],ci,j),p:x.p,l:`#/c/${s[0]}/${ci}`,c:nkCatDisplay(c.name),d:x.desc||"",h:c.hindi||"",img:x.img||""})} )));return L}
 function botSend(){const t=$("bt").value.trim();if(!t)return;$("bt").value="";botSay(e(t),1);const q=t.toLowerCase(),L=allP();let r="";
 const fmt=(a,n=8)=>nkBotCards(a,n);
 const num=(q.match(/\d{3,6}/)||[])[0];
@@ -3342,7 +3415,7 @@ if(oid||/track|order status|status|mera order|kahan|कहाँ|ट्रैक
 }else if(/cart|bag|checkout|bill|invoice|टोकरी|बिल/.test(q)){
   r=A.cart.length?nkBT(`Your cart contains <b>${cartCount()}</b> item(s). Total: <b>${R(totT())}</b>.<br><a href="#/cart" onclick="botT()">View cart</a> · <a href="#/billing" onclick="botT()">Proceed to checkout</a>`,`आपकी टोकरी में <b>${cartCount()}</b> वस्तु हैं। कुल राशि: <b>${R(totT())}</b>।<br><a href="#/cart" onclick="botT()">टोकरी देखें</a> · <a href="#/billing" onclick="botT()">चेकआउट पर जाएँ</a>`):nkBT("Your cart is currently empty. <a href='#/s/marbles' onclick='botT()'>View the marble collection</a>","आपकी टोकरी अभी खाली है। <a href='#/s/marbles' onclick='botT()'>संगमरमर संग्रह देखें</a>");
 }else if(/categor|collection|kya kya|sab dikhao|list|श्रेणी|श्रेणियाँ/.test(q)){
-  r="<b>"+nkBT("Nai Kala categories","नई कला की श्रेणियाँ")+":</b><br>"+catsOf("marbles").map((c,i)=>({c:c,i:i})).filter(function(o){return !nkCatGone("marbles",o.c,o.i)}).map(function(o){return `<a href="#/c/marbles/${o.i}" onclick="botT()">${e(o.c.name)}</a> (${visCount("marbles",o.i)})`}).join("<br>");
+  r="<b>"+nkBT("Nai Kala categories","नई कला की श्रेणियाँ")+":</b><br>"+catsOf("marbles").map((c,i)=>({c:c,i:i})).filter(function(o){return !nkCatGone("marbles",o.c,o.i)}).map(function(o){return `<a href="#/c/marbles/${o.i}" onclick="botT()">${e(nkCatDisplay(o.c.name))}</a> (${visCount("marbles",o.i)})`}).join("<br>");
 }else if(/custom|size|banwana|photo|bulk|gift|wedding|कार्विंग|उपहार|आकार/.test(q)){
   const wa=String(A.acct.wa||"").replace(/\D/g,"");
   r=nkBT(`Yes. We make Makrana marble carvings in custom sizes and designs.<br>Please send your preferred photo and size on WhatsApp: <a target="_blank" rel="noopener" href="https://wa.me/${wa}">Contact us on WhatsApp</a>`,`हाँ। हम पसंद के आकार और डिज़ाइन में मकराना संगमरमर की नक्काशी बनाते हैं।<br>कृपया अपनी पसंद की तस्वीर और आकार WhatsApp पर भेजें: <a target="_blank" rel="noopener" href="https://wa.me/${wa}">WhatsApp पर संपर्क करें</a>`);
@@ -4674,13 +4747,13 @@ const rvList=(s,ci,x)=>window.nkFCReviews?window.nkFCReviews(s,ci,x):[]; /* real
 const rvAvg=L=>L.length?L.reduce((a,r)=>a+r.r,0)/L.length:0;
 function rvStars(v,sz){const p=Math.max(0,Math.min(5,v))/5*100;return `<span class="rvs" style="font-size:${sz||16}px" aria-label="${v.toFixed(1)} out of 5"><i>★★★★★</i><u style="width:${p}%">★★★★★</u></span>`}
 function rvAuto(s,ci,x){const c=catsOf(s)[ci]||{},n=String(x.name||"").trim(),d=String(x.desc||"").trim();
- return `${n} is carefully hand-finished by the artisans of Nai Kala from premium quality marble. ${d?d.charAt(0).toUpperCase()+d.slice(1)+(/[.!?]$/.test(d)?"":".")+" ":""}It belongs to our ${c.name||"marble"} collection and is made with a smooth polish, fine detailing and a long-lasting finish. A lovely choice for home décor, pooja, gifting and festive occasions. Each piece is handmade, so small variations in veining and tone make every item unique. Wipe gently with a soft dry cloth to keep it shining. Bulk and wholesale orders are welcome.`}
+ return `${n} is carefully hand-finished by the artisans of Nai Kala from premium quality marble. ${d?d.charAt(0).toUpperCase()+d.slice(1)+(/[.!?]$/.test(d)?"":".")+" ":""}It belongs to our ${nkCatDisplay(c.name)||"marble"} collection and is made with a smooth polish, fine detailing and a long-lasting finish. A lovely choice for home décor, pooja, gifting and festive occasions. Each piece is handmade, so small variations in veining and tone make every item unique. Wipe gently with a soft dry cloth to keep it shining. Bulk and wholesale orders are welcome.`}
 function rvDesc(s,ci,x){const k=rvKey(s,ci,x);return (A.rvd[k]&&A.rvd[k].trim())||rvAuto(s,ci,x)}
 function rvBadge(s,ci,x,j){const L=rvList(s,ci,x),a=rvAvg(L);if(!L.length)return "";return `<a class="rvb" href="javascript:void 0" onclick="rvOpen('${s}',${ci},${j})">${rvStars(a,14)} <b>${a.toFixed(1)}</b> <em>(${L.length})</em></a>`}
 catV3=function(s,ci){
   const c=catsOf(s)[ci];if(!c)return home();
   const sn=(D.secs.find(x=>x[0]==s)||[])[1]||s;body("inner");
-  nkVC('cat|'+s+'|'+ci,{content_type:'product_group',content_name:c.name,content_ids:c.items.slice(0,10).map(function(x,j){return s+'|'+ci+'|'+j;})});
+  nkVC('cat|'+s+'|'+ci,{content_type:'product_group',content_name:nkCatDisplay(c.name),content_ids:c.items.slice(0,10).map(function(x,j){return s+'|'+ci+'|'+j;})});
   var items=c.items.map(function(x,j){return {s:s,ci:ci,j:j,x:x}}).filter(function(f){return !isDelItem(s,ci,f.j)});
   if(nkCatSort==="low")items.sort(function(a,b){return eff(s,ci,a.j)-eff(s,ci,b.j)});
   else if(nkCatSort==="high")items.sort(function(a,b){return eff(s,ci,b.j)-eff(s,ci,a.j)});
@@ -4688,12 +4761,12 @@ catV3=function(s,ci){
   var chips="";
   if(s==="marbles"){
     chips='<div class="nk-chips"><a href="#/s/marbles">Sab</a>'+catsOf("marbles").map(function(x,i){return {x:x,i:i}}).filter(function(o){return !nkCatGone("marbles",o.x,o.i)}).map(function(o){
-      return '<a class="'+(o.i===ci?"on":"")+'" href="#/c/marbles/'+o.i+'">'+e(o.x.name)+'</a>';
+      return '<a class="'+(o.i===ci?"on":"")+'" href="#/c/marbles/'+o.i+'">'+e(nkCatDisplay(o.x.name))+'</a>';
     }).join("")+'</div>';
   }
   var sorts=[["featured","Featured"],["low","Price: kam se zyada"],["high","Price: zyada se kam"],["off","Discount: sabse zyada pehle"]];
-  $("app").innerHTML=(s==="marbles"?nkTopSearchHTML(s):"")+'<div class="crumb"><a href="#/">Home</a> / <a href="#/s/'+s+'">'+e(sn)+'</a> / '+e(c.name)+'</div>'
-    +'<section class="nk-block nk-catpage"><div class="nk-h"><div><h2>'+e(c.name)+'</h2>'+(c.desc?'<p>'+e(c.desc)+'</p>':"")+'</div></div>'
+  $("app").innerHTML=(s==="marbles"?nkTopSearchHTML(s):"")+'<div class="crumb"><a href="#/">Home</a> / <a href="#/s/'+s+'">'+e(sn)+'</a> / '+e(nkCatDisplay(c.name))+'</div>'
+    +'<section class="nk-block nk-catpage"><div class="nk-h"><div><h2>'+e(nkCatDisplay(c.name))+'</h2>'+(c.desc?'<p>'+e(c.desc)+'</p>':"")+'</div></div>'
     +chips+(s==="marbles"?nkCatToolsHTML(ci):"")
     +'<div class="nk-listbar"><span>'+items.length+' designs</span><label>Sort <select aria-label="Sort" onchange="nkCatSort=this.value;catV3(\''+s+'\','+ci+')">'
     +sorts.map(function(o){return '<option value="'+o[0]+'"'+(nkCatSort===o[0]?" selected":"")+'>'+o[1]+'</option>'}).join("")
@@ -4710,7 +4783,7 @@ function rvDraw(){
   const bars=[5,4,3,2,1].map(n=>{const c=L.filter(r=>r.r==n).length,p=L.length?Math.round(c/L.length*100):0;return `<div class="rvbar"><span>${n} ★</span><div><i style="width:${p}%"></i></div><span>${p}%</span></div>`}).join("");
   const st=[1,2,3,4,5].map(n=>`<button type="button" class="${n<=rvS?"on":""}" onclick="rvS=${n};rvDraw()" aria-label="${n} star">★</button>`).join("");
   const keep={n:($("rvn")||{}).value||"",c:($("rvc")||{}).value||""};
-  const pr=eff(s,ci,j),oos=nkOOS(s,ci,j),cn=(catsOf(s)[ci]||{}).name||"";
+  const pr=eff(s,ci,j),oos=nkOOS(s,ci,j),cn=nkCatDisplay((catsOf(s)[ci]||{}).name||"");
   const related=catsOf(s)[ci].items.map(function(y,k){return {s:s,ci:ci,j:k,x:y}}).filter(function(f){return f.j!==j&&!isDelItem(s,ci,f.j)}).slice(0,4);
   const codOn=(A.pay||[]).some(function(m){return m.id==="cod"&&m.on});
   $("rvm").innerHTML=`<div class="rvbox">
@@ -4764,7 +4837,7 @@ if(A.gift.on==null)A.gift.on=true;
 A.gift.force=A.gift.force||{};
 A.gift.size=A.gift.size||{};
 if(!Array.isArray(A.gift.sizes)||!A.gift.sizes.length){const p=+A.gift.price>=0&&A.gift.price!=null?+A.gift.price:125;A.gift.sizes=[{id:"s",name:"Small",price:p},{id:"m",name:"Medium",price:p},{id:"l",name:"Large",price:p}]}
-function giftAuto(s,ci,x){const c=String((catsOf(s)[ci]||{}).name||"").trim(),n=String(x.name||"").trim();return /book\s*stand|plate|taj|chowki|ghadi|coaster/i.test(n)||/^diya$|watch|murti|chowki|taj/i.test(c)}
+function giftAuto(s,ci,x){const c=String((catsOf(s)[ci]||{}).name||"").trim(),n=String(x.name||"").trim();return /book\s*stand|plate|taj|chowki|ghadi|coaster/i.test(n)||/^diya$|watch|clock|murti|chowki|taj/i.test(c)}
 function giftOk(s,ci,x){if(!A.gift||!A.gift.on)return false;const f=(A.gift.force||{})[rvKey(s,ci,x)];return f===true||f===false?f:giftAuto(s,ci,x)}
 const giftSz=id=>A.gift.sizes.find(z=>z.id==id)||A.gift.sizes[0];
 const giftOpts=sel=>A.gift.sizes.map(z=>`<option value="${e(z.id)}"${z.id==sel?" selected":""}>${e(z.name)} — ${R(z.price)}</option>`).join("");
@@ -4776,7 +4849,7 @@ renderTierBanner();
 function cartBadge(){try{document.querySelectorAll(".cbadge").forEach(function(b){b.textContent=cartCount()})}catch(_){}}
 function buyNow(s,ci,j){try{if(nkOOS(s,ci,j)){toast2("Out of Stock — ye product abhi available nahi hai");return;}var x=catsOf(s)[ci].items[j],k=s+"|"+ci+"|"+j,f=A.cart.find(function(c){return c.k===k});/* 2026-12-17: Buy Now never wipes an existing cart. It makes sure this design is in the cart (wholesale: at the per-item minimum) and opens the cart with everything else still there. An item already in the cart keeps its chosen quantity. */if(whOn()){var mq=whMoq(s,ci,j);if(f){f.wh=1;if((+f.qty||0)<mq)f.qty=mq}else A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:whPrice(s,ci,j),qty:mq,wh:1})}else if(!f)A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:eff(s,ci,j),qty:1});save();cartBadge();try{nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:eff(s,ci,j),currency:'INR'});}catch(_){}location.hash="#/cart"}catch(_){toast2("Buy Now nahi ho paya — dobara try karein")}}
 function nkSearch(f){try{var _inp=f.querySelector("input"),q=(_inp.value||"").trim();if(!q)return false;try{nkSearchRecord(q)}catch(_){} _inp.value="";_inp.blur();nkFlt={q:q,cat:"all",price:"all",off:"all",stock:false,sort:"featured"};if((location.hash||"")==="#/shop")nkShopView();else location.hash="#/shop";return false}catch(_){return false}}
-function catStripHTML(){try{return '<div class="nk-catstrip" role="navigation" aria-label="Categories"><a class="nk-chip" href="#/s/marbles">Sab</a>'+catsOf("marbles").map(function(c,i){return '<a class="nk-chip" href="#/c/marbles/'+i+'">'+e(c.name)+'</a>'}).join("")+'</div>'}catch(_){return ""}}
+function catStripHTML(){try{return '<div class="nk-catstrip" role="navigation" aria-label="Categories"><a class="nk-chip" href="#/s/marbles">Sab</a>'+catsOf("marbles").map(function(c,i){return {c:c,i:i}}).filter(function(o){return !nkCatGone("marbles",o.c,o.i)}).map(function(o){return '<a class="nk-chip" href="#/c/marbles/'+o.i+'">'+e(nkCatDisplay(o.c.name))+'</a>'}).join("")+'</div>'}catch(_){return ""}}
 function nkFindBest(name,tag){try{var cs=catsOf("marbles"),out=null;cs.forEach(function(c,ci){c.items.forEach(function(x,j){if(out)return;if(isDelItem("marbles",ci,j))return;if(String(x.name||"").trim().toLowerCase()===name.toLowerCase()&&(!tag||String(x.desc||"").toLowerCase().indexOf(tag)>=0))out={s:"marbles",ci:ci,j:j,x:x}})});return out}catch(_){return null}}
 function bestHTML(){try{var picks=[["taj mahal","3 inch"],["taj mahal","6 inch"],["lotus diya",""],["elephant",""],["krishna",""]];var cards=picks.map(function(p){var f=nkFindBest(p[0],p[1]);if(!f)return "";return '<div class="nk-best-card"><a href="#/c/marbles/'+f.ci+'" style="text-decoration:none;color:inherit;display:block"><div class="tile">'+ph(f.x.img,f.x.name)+'</div><h4>'+e(f.x.name)+'</h4>'+priceHTML(f.s,f.ci,f.j)+'</a><button class="abtn" onclick="addCart(\''+f.s+'\','+f.ci+','+f.j+')">Add to cart</button></div>'}).join("");if(!cards)return "";return '<div class="nk-best"><h3>Our Chosen Designs</h3><p>Designs chosen by Nai Kala, not a sales ranking</p><div class="nk-best-row">'+cards+'</div></div>'}catch(_){return ""}}
 addEventListener("hashchange",route);
@@ -5413,7 +5486,7 @@ function meView(){
 function track(){
   const u=meU();if(!u)return;const h=location.hash||"#/",p=h.split("/");let t="";
   try{
-    if(p[1]==="c"){const c=catsOf(p[2])[+p[3]],s=D.secs.find(x=>x[0]==p[2]);if(c)t=(s?s[1]+" › ":"")+c.name}
+    if(p[1]==="c"){const c=catsOf(p[2])[+p[3]],s=D.secs.find(x=>x[0]==p[2]);if(c)t=(s?s[1]+" › ":"")+nkCatDisplay(c.name)}
     else if(p[1]==="s"){const s=D.secs.find(x=>x[0]==p[2]);if(s)t=s[1]}
     else if(p[1]==="cart")t="Cart";else if(p[1]==="contact")t="Contact Us";else if(p[1]==="kaarigari")t="About Us";
   }catch(_){}
@@ -5510,7 +5583,7 @@ buildMenu();route();
 <script>
 /* ===== Live Admin Settings Sync (v10.7): Admin change -> sab customers ko live ===== */
 (function(){
-  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
+  var KEYS=["secImg","prices","dp","extra","madd","newSecs","pay","secOn","acct","bank","coupons","qr","music","soc","itemImg","disc","gift","rv","rvd","wh","catImg","del","sale","ship","share","stock","sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","catName","bundles","bundlesDeleted","wholesaleOn","featureStudio"];
   var fetching=false;
   
   
@@ -6018,7 +6091,7 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
         var f = nkFindBest(p[0], p[1]);
         if(!f) return;
         var pr = eff(f.s, f.ci, f.j), x = f.x;
-        out.push('<span class="nk-bot-item">' + nkBotCard({n:x.name,f:pr,p:x.p,l:'#/c/marbles/' + f.ci,c:(catsOf('marbles')[f.ci]||{}).name||'',img:x.img}) + '<button type="button" class="nk-bot-add" onclick="addCart(\'marbles\',' + f.ci + ',' + f.j + ')">' + nkBT('Add to cart','टोकरी में डालें') + '</button></span>');
+        out.push('<span class="nk-bot-item">' + nkBotCard({n:x.name,f:pr,p:x.p,l:'#/c/marbles/' + f.ci,c:nkCatDisplay((catsOf('marbles')[f.ci]||{}).name||''),img:x.img}) + '<button type="button" class="nk-bot-add" onclick="addCart(\'marbles\',' + f.ci + ',' + f.j + ')">' + nkBT('Add to cart','टोकरी में डालें') + '</button></span>');
       }catch(_){}
     });
     return out.length ? '<b>' + nkBT('Selected designs (not a sales ranking):','चुने हुए डिज़ाइन (यह बिक्री क्रम नहीं है):') + '</b><span class="nk-bot-cards">' + out.join('') + '</span>' : nkBT('The selected designs could not be loaded. <a href="#/s/marbles" onclick="botT()">View the marble collection</a>','चुने हुए डिज़ाइन लोड नहीं हो सके। <a href="#/s/marbles" onclick="botT()">संगमरमर संग्रह देखें</a>');
@@ -7488,7 +7561,7 @@ var D={
 "Handcrafted white marble décor":"हाथ से बना सफेद संगमरमर सजावट सामान","Support:":"सहायता:",
 "Nai Kala is an online e-commerce platform for handcrafted white marble décor, made by Bhanu and Kamal. Our products are manufactured in Agra and the business is managed from Gurugram, Haryana. Phone: +91 83687 00294":"नई कला हस्तनिर्मित सफेद संगमरमर सजावट के लिए एक ऑनलाइन ई-कॉमर्स प्लेटफ़ॉर्म है, जिसे भानु और कमल ने बनाया है। हमारे उत्पाद आगरा में बनाए जाते हैं और व्यवसाय का संचालन गुरुग्राम, हरियाणा से होता है। फ़ोन: +91 83687 00294",
 "Marbles":"मार्बल","Handcrafted":"हस्तनिर्मित","White Marble":"सफेद संगमरमर","The Taj, in pure white marble":"शुद्ध सफेद संगमरमर में ताज",
-"Agra · Handcrafted":"आगरा · हस्तनिर्मित","Many More":"और भी बहुत कुछ","Filter all designs":"सभी डिज़ाइन फ़िल्टर करें",
+"Agra · Handcrafted":"आगरा · हस्तनिर्मित","Many More":"और भी बहुत कुछ","Home Decor":"घर की सजावट","Marble Clock":"मार्बल घड़ी","Jewellery Box":"आभूषण बॉक्स","Premium Collection":"प्रीमियम संग्रह","Monument":"स्मारक","Tea Coaster and Stands":"टी कोस्टर और स्टैंड","Diya":"दीया","Murti":"मूर्ति","Animals":"जानवर","Filter all designs":"सभी डिज़ाइन फ़िल्टर करें",
 "Filter All Designs":"सभी डिज़ाइन फ़िल्टर करें","Compare":"तुलना करें","Your Wishlist":"आपकी विशलिस्ट","Gift ke liye":"उपहार के लिए",
 "Mauka aur budget chuniye — chune hue designs dikhenge.":"अवसर और बजट चुनिए — चुने हुए डिज़ाइन दिखेंगे।",
 "Shaadi":"शादी","Naya Ghar":"नया घर","Mummy ke liye":"मम्मी के लिए","Diwali":"दिवाली","Sab budget":"सभी बजट","₹500 ke neeche":"₹500 से नीचे",
@@ -7698,11 +7771,15 @@ var sug=document.createElement("div");sug.id="nkSuggest";sug.className="nk-sugge
 sug.setAttribute("role","listbox");sug.setAttribute("aria-label","Search suggestions");document.body.appendChild(sug);
 var sugInput=null,sugItems=[],sugActive=-1;
 function catalogue(){
-  var out=[];try{(typeof catsOf!=="undefined"?catsOf("marbles"):[]).forEach(function(c,ci){
+  var out=[],_seenExact={};try{(typeof catsOf!=="undefined"?catsOf("marbles"):[]).forEach(function(c,ci){
+    if(typeof nkCatGone==="function"&&nkCatGone("marbles",c,ci))return;
     var cimg=c.img||"";if(!cimg&&(c.items||[]).length){for(var k=0;k<c.items.length;k++){if(c.items[k]&&c.items[k].img){cimg=c.items[k].img;break}}}
-    out.push({kind:"category",name:String(c.name||"").trim(),cat:String(c.name||"").trim(),ci:ci,img:cimg,hay:String(c.name||"")});
+    var _dn=nkCatDisplay(c.name);
+    out.push({kind:"category",name:_dn,cat:_dn,ci:ci,img:cimg,hay:_dn+" "+nkCatAlias(c.name)+" "+String(c.name||"")});
     (c.items||[]).forEach(function(x,j){if(typeof isDelItem!=="undefined"&&isDelItem("marbles",ci,j))return;
-      out.push({kind:"product",name:String(x.name||"").trim(),cat:String(c.name||"").trim(),ci:ci,j:j,
+      var _ek=ci+"|"+String(x.name||"").trim().toLowerCase()+"|"+(x.dp>0?x.dp:x.p)+"|"+(x.img||"");
+      if(_seenExact[_ek])return;_seenExact[_ek]=1;
+      out.push({kind:"product",name:String(x.name||"").trim(),cat:_dn,ci:ci,j:j,
         price:(window.eff?eff("marbles",ci,j):x.p),img:x.img||"",hay:(typeof nkHayOf!=="undefined"?nkHayOf(x.name,c.name,x.desc):[x.name,c.name].join(" "))})});
   })}catch(_){}
   return out.filter(function(x){return x.name});
@@ -9018,7 +9095,7 @@ if(typeof nkMapPlace==="function"){
 function applyPublicSettings(j){
   if(!j||!j.ok||!j.settings)return;
   var s=j.settings;
-  ["sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","del","secOn","coupons","sale","ship","bundles","bundlesDeleted","wholesaleOn","featureStudio"].forEach(function(k){
+  ["sectionState","itemDesc","itemHidden","itemCat","itemCatByName","catDeleted","catName","del","secOn","coupons","sale","ship","bundles","bundlesDeleted","wholesaleOn","featureStudio"].forEach(function(k){
     if(s[k]!==undefined)A[k]=s[k];else if(["bundles","bundlesDeleted","wholesaleOn","featureStudio"].indexOf(k)>=0)delete A[k]});
   if(j.updatedAt)A._settingsAt=j.updatedAt;
 }
@@ -9403,7 +9480,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
           var cats=(typeof catsOf==="function")?catsOf(p[2]):[];
           var cat=cats&&cats[+p[3]];
           var item=(cat&&p[4]!==undefined&&p[4]!=="")?cat.items[+p[4]]:null;
-          name=(item&&item.name)||(cat&&cat.name)||"";
+          name=(item&&item.name)||(cat&&nkCatDisplay(cat.name))||"";
         }catch(_){}
       }
       else if(!KNOWN[r]){name="Page not found"}
@@ -9457,7 +9534,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
     try{
       var all=[];catsOf("marbles").forEach(function(c,ci){(c.items||[]).forEach(function(it,j){
         if(typeof isDelItem==="function"&&isDelItem("marbles",ci,j))return;
-        all.push({ci:ci,j:j,cat:String(c.name||"").trim(),
+        all.push({ci:ci,j:j,cat:nkCatDisplay(c.name),
           name:String((typeof nkItemDisplayName==="function"?nkItemDisplayName("marbles",ci,j,it):it.name)||"").trim(),
           price:it.dp>0?it.dp:it.p});})});
       all.forEach(function(x){
@@ -9474,7 +9551,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
   }
   function categories(){
     var out=[];
-    try{catsOf("marbles").forEach(function(c,ci){out.push({ci:ci,name:String(c.name||"").trim(),slug:slugify(c.name),desc:c.desc||""})})}catch(_){}
+    try{catsOf("marbles").forEach(function(c,ci){var _dn=nkCatDisplay(c.name);out.push({ci:ci,name:_dn,slug:slugify(_dn),desc:c.desc||""})})}catch(_){}
     return out;
   }
   function setMeta(sel,attr,val){var el=document.querySelector(sel);if(el)el.setAttribute(attr,val)}
@@ -9552,7 +9629,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
       setTimeout(function(){try{var pr=retailPrice("marbles",p.ci,p.j);if(pr>0){prod.offers.price=pr;schema(prod)}}catch(_){}},2800);
       return;
     }
-    slug=({"pen-stand-all-type":"decorators","jewellery-box-magic-stone-and-painting":"glass-jewellery-box-plate-onyx","tea-coaster-makrana-marble":"tea-coaster-and-stands"})[slug]||slug;var c=categories().filter(function(x){return x.slug===slug})[0];
+    slug=({"pen-stand-all-type":"home-decor","jewellery-box-magic-stone-and-painting":"jewellery-box","tea-coaster-makrana-marble":"tea-coaster-and-stands","watch":"marble-clock","decorators":"home-decor","decoraters":"home-decor","glass-jewellery-box-plate-onyx":"jewellery-box","glass-jewllery-box-plate-onyx":"jewellery-box","expensive-item":"premium-collection"})[slug]||slug;var c=categories().filter(function(x){return x.slug===slug})[0];
     if(!c){retry(tries);return}
     meta(c.name+" | Nai Kala",(c.desc||(c.name+" — handcrafted white marble designs by Nai Kala."))+" FREE delivery on orders of ₹400 or more.","/category/"+slug+"/");
     schema(itemList(products().filter(function(x){return x.ci===c.ci})));
@@ -9595,7 +9672,7 @@ body:has(.nk-cookiebar) #bb{display:none!important}
       var found=null;
       catsOf("marbles").forEach(function(c,ci){(c.items||[]).forEach(function(it,j){
         if(!found&&slugify(it.name)===slug&&!(typeof isDelItem==="function"&&isDelItem("marbles",ci,j)))
-          found={ci:ci,j:j,cat:String(c.name||"").trim(),name:String(it.name||"").trim(),slug:slug,price:it.dp>0?it.dp:it.p};
+          found={ci:ci,j:j,cat:nkCatDisplay(c.name),name:String(it.name||"").trim(),slug:slug,price:it.dp>0?it.dp:it.p};
       })});
       return found;
     }catch(_){return null}
@@ -10160,7 +10237,7 @@ function detailHTML(b){
   }
   var rows=b.items.map(function(it){
     var cat="";
-    try{cat=String((catsOf("marbles")[it.ci]||{}).name||"").trim()}catch(_){}
+    try{cat=nkCatDisplay((catsOf("marbles")[it.ci]||{}).name||"")}catch(_){}
     return '<div class="nk-bundle-row">'+photoHTML(it.x.img,it.name,"nk-bundle-thumb")+
       '<div class="nk-bundle-rowtx"><b>'+esc(it.name)+'</b>'+
       '<small>'+esc(cat)+(cat?" · ":"")+L("Qty ","मात्रा ")+it.qty+'</small>'+
