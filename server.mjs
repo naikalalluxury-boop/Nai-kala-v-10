@@ -272,6 +272,18 @@ function hitsLimited(map, key, max, windowMs) {
   a.push(n); map.set(key, a);
   return a.length > max;
 }
+/* Seconds until a sliding window drops below its cap, so a 429 client can
+   wait the FULL remaining time instead of guessing/retrying early.
+   windowRetryInSec: cap reached at length >= max (caller did not push).
+   hitsRetryInSec: hitsLimited already pushed, cap exceeded at length > max. */
+function windowRetryInSec(times, windowMs, max) {
+  const n = Date.now(), a = (times || []).filter((t) => n - t < windowMs).sort((x, y) => x - y);
+  if (a.length < max) return 1;
+  return Math.max(1, Math.ceil((a[a.length - max] + windowMs - n) / 1000));
+}
+function hitsRetryInSec(map, key, max, windowMs) {
+  return windowRetryInSec(map.get(key), windowMs, max + 1);
+}
 const ipLimited = (ip) => hitsLimited(ipHits, ip, 20, 15 * 60_000); // OTP requests per IP / 15 min
 function adminConfigured() { return !!ADMIN_EMAIL && EMAIL_RE.test(ADMIN_EMAIL); }
 function adminLockResponse() {
@@ -292,15 +304,15 @@ function recaptchaSetupResponse() {
 }
 function recaptchaConfigApi(req) {
   if (hitsLimited(recaptchaConfigHits, clientIp(req), 120, 15 * 60_000))
-    return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } };
+    return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(recaptchaConfigHits, clientIp(req), 120, 15 * 60_000), error: "Bahut zyada koshishein — baad mein dobara try karein." } };
   if (!recaptchaConfigured()) return recaptchaSetupResponse();
   return { status: 200, body: { ok: true, configured: true, siteKey: RECAPTCHA_SITE_KEY } }; // public site key only
 }
 async function verifyRecaptcha(body, ip) {
-  const fail = (status, error) => ({ ok: false, response: { status, body: { ok: false, error } } });
+  const fail = (status, error, retryInSec) => ({ ok: false, response: { status, body: { ok: false, ...(retryInSec ? { retryInSec } : {}), error } } });
   if (!recaptchaConfigured()) return { ok: false, response: recaptchaSetupResponse() };
   if (hitsLimited(recaptchaHits, ip, 30, 15 * 60_000))
-    return fail(429, "Bahut zyada human-check koshishein — baad mein dobara try karein.");
+    return fail(429, "Bahut zyada human-check koshishein — baad mein dobara try karein.", hitsRetryInSec(recaptchaHits, ip, 30, 15 * 60_000));
   const token = typeof body.recaptchaToken === "string" ? body.recaptchaToken.trim() : "";
   if (token.length < 10 || token.length > 6000)
     return fail(403, "Google human check poora karein, phir OTP bhejein.");
@@ -369,7 +381,7 @@ function openCodeApi(req, body) {
   if (!expected) return { status: 200, body: { ok: true, inactive: true } };
   const ip = clientIp(req) || "unknown";
   if (hitsLimited(openCodeHits, ip, 30, 15 * 60_000))
-    return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } };
+    return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(openCodeHits, ip, 30, 15 * 60_000), error: "Bahut zyada koshishein — baad mein dobara try karein." } };
   const now = Date.now();
   let st = adminGateState.get(ip) || { wrong: 0, lockedUntil: 0 };
   if (st.lockedUntil > now)
@@ -416,14 +428,14 @@ async function requestOtp(body, ip, req) {
   if (kind === "wholesale" && !wholesaleEnabled()) return wholesaleOffResponse();
   const email = kind === "admin" ? ADMIN_EMAIL : String(body.email || "").trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return { status: 400, body: { ok: false, error: "Sahi email likhiye." } };
-  if (ipLimited(ip)) return { status: 429, body: { ok: false, error: "Bahut zyada OTP requests — baad me try karein." } };
+  if (ipLimited(ip)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(ipHits, ip, 20, 15 * 60_000), error: "Bahut zyada OTP requests — baad me try karein." } };
   if (kind === "admin") {
     if (!recaptchaConfigured()) return recaptchaSetupResponse();
     const locked = adminLockResponse(); if (locked) return locked;
     const human = await verifyRecaptcha(body, ip);
     if (!human.ok) return human.response;
     const n = Date.now(); adminOtpSentAt = adminOtpSentAt.filter((t) => n - t < 60 * 60_000);
-    if (adminOtpSentAt.length >= 10) return { status: 429, body: { ok: false, error: "Admin OTP ki seema poori ho gayi — baad mein dobara try karein." } };
+    if (adminOtpSentAt.length >= 10) return { status: 429, body: { ok: false, retryInSec: windowRetryInSec(adminOtpSentAt, 60 * 60_000, 10), error: "Admin OTP ki seema poori ho gayi — baad mein dobara try karein." } };
   }
   const key = kind + ":" + email, now = Date.now();
   const state = otpState.get(key);
@@ -510,7 +522,7 @@ async function adminActivityApi(req) {
   // Real user interaction only (the client throttles this); refreshes idle,
   // never the absolute expiry.
   const a = adminSession(req); if (!a) return admin401();
-  if (hitsLimited(activityHits, a.session.id, 120, 60_000)) return { status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } };
+  if (hitsLimited(activityHits, a.session.id, 120, 60_000)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(activityHits, a.session.id, 120, 60_000), error: "Thoda ruk kar dobara try karein." } };
   a.session.lastActiveAt = Date.now();
   adminSessionTouchPersistAt = a.session.lastActiveAt;
   await persistAdminSessions();
@@ -590,7 +602,7 @@ async function createLoginChallenge(req, body) {
   return pendingSecret;
 }
 async function loginStatusApi(body, ip) {
-  if (hitsLimited(pollHits, ip, 120, 60_000)) return { status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } };
+  if (hitsLimited(pollHits, ip, 120, 60_000)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(pollHits, ip, 120, 60_000), error: "Thoda ruk kar dobara try karein." } };
   const secret = typeof body.pendingSecret === "string" ? body.pendingSecret : "";
   const hash = secret ? sha256Hex(secret) : "", ch = hash ? loginChallenges.get(hash) : null;
   if (!ch) return { status: 200, body: { ok: true, status: "expired" } }; // forged / consumed / unknown: same generic answer
@@ -663,7 +675,7 @@ async function verifyOtp(body, req) {
   if (kind === "admin") { const gate = adminGateCheck(req); if (gate) return gate; }
   if (kind === "wholesale" && !wholesaleEnabled()) return wholesaleOffResponse();
   const ip = clientIp(req);
-  if (hitsLimited(verifyHits, ip, 30, 15 * 60_000)) return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } };
+  if (hitsLimited(verifyHits, ip, 30, 15 * 60_000)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(verifyHits, ip, 30, 15 * 60_000), error: "Bahut zyada koshishein — baad mein dobara try karein." } };
   if (kind === "admin") { const locked = adminLockResponse(); if (locked) return locked; }
   const email = kind === "admin" ? ADMIN_EMAIL : String(body.email || "").trim().toLowerCase();
   const code = String(body.otp || "").trim();
@@ -674,7 +686,7 @@ async function verifyOtp(body, req) {
   if (!good) {
     c.tries++;
     if (kind === "admin") await noteAdminOtpFailure(ip, deviceFromUA(req.headers["user-agent"]), body.client);
-    if (c.tries >= MAX_TRIES) { otps.delete(key); return { status: 429, body: { ok: false, attemptsLeft: 0, error: "Bahut galat try — naya OTP mangaiye" } }; }
+    if (c.tries >= MAX_TRIES) { otps.delete(key); const st = otpState.get(key); return { status: 429, body: { ok: false, attemptsLeft: 0, retryInSec: st ? Math.max(1, Math.ceil((RESEND_MS - (now - st.lastSent)) / 1000)) : 1, error: "Bahut galat try — naya OTP mangaiye" } }; }
     return { status: 401, body: { ok: false, attemptsLeft: MAX_TRIES - c.tries, error: "OTP galat hai (" + (MAX_TRIES - c.tries) + " try baaki)" } };
   }
   otps.delete(key); // one-time use; cooldown state in otpState survives
@@ -844,7 +856,7 @@ function auditEvent(type, summary, actor) {
 const auditHits = new Map();
 function auditListApi(req) {
   if (!adminSession(req)) return admin401(); // GET read: never refreshes idle
-  if (hitsLimited(auditHits, clientIp(req), 120, 60_000)) return { status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } };
+  if (hitsLimited(auditHits, clientIp(req), 120, 60_000)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(auditHits, clientIp(req), 120, 60_000), error: "Thoda ruk kar dobara try karein." } };
   return { status: 200, body: { ok: true, events: auditEvents.slice(0, AUDIT_CAP) } }; // newest first
 }
 const alertSentAt = new Map(); // type -> [timestamps]
@@ -944,7 +956,7 @@ async function stepupRequestApi(req, body) {
   const actor = sessionActor(a.session, req);
   if (!STEPUP_ACTIONS[action]) { auditEvent("stepup-request-failed", "Step-up OTP request galat action par roki gayi", actor); return { status: 400, body: { ok: false, error: "Galat request." } }; }
   if (!adminConfigured()) return { status: 503, body: { ok: false, error: "Admin login abhi set nahi hai — server par ADMIN_EMAIL set karna hoga." } };
-  if (hitsLimited(stepupRequestHits, clientIp(req), 30, 15 * 60_000)) { auditEvent("stepup-request-failed", "Step-up OTP request rate limit par roki gayi (" + action + ")", actor); return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } }; }
+  if (hitsLimited(stepupRequestHits, clientIp(req), 30, 15 * 60_000)) { auditEvent("stepup-request-failed", "Step-up OTP request rate limit par roki gayi (" + action + ")", actor); return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(stepupRequestHits, clientIp(req), 30, 15 * 60_000), error: "Bahut zyada koshishein — baad mein dobara try karein." } }; }
   const key = a.session.id + ":" + action, now = Date.now();
   const state = stepupState.get(key) || { lastSent: 0, sentAt: [] };
   state.sentAt = state.sentAt.filter((t) => now - t < 60 * 60_000);
@@ -952,7 +964,7 @@ async function stepupRequestApi(req, body) {
     auditEvent("stepup-request-failed", "Step-up OTP request cooldown par roki gayi (" + action + ")", actor);
     return { status: 429, body: { ok: false, retryInSec: Math.ceil((STEPUP_COOLDOWN_MS - (now - state.lastSent)) / 1000), error: "Naya suraksha OTP bhejne ke liye thoda ruk jaiye." } };
   }
-  if (state.sentAt.length >= 10) { auditEvent("stepup-request-failed", "Step-up OTP ki ghante ki seema poori (" + action + ")", actor); return { status: 429, body: { ok: false, error: "Suraksha OTP ki seema poori ho gayi — baad mein dobara try karein." } }; }
+  if (state.sentAt.length >= 10) { auditEvent("stepup-request-failed", "Step-up OTP ki ghante ki seema poori (" + action + ")", actor); return { status: 429, body: { ok: false, retryInSec: windowRetryInSec(state.sentAt, 60 * 60_000, 10), error: "Suraksha OTP ki seema poori ho gayi — baad mein dobara try karein." } }; }
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
   const salt = crypto.randomBytes(16).toString("hex");
   stepupOtps.set(key, { hash: sha(code, salt), salt, expires: now + STEPUP_OTP_TTL, tries: 0, sessionId: a.session.id, action });
@@ -979,7 +991,7 @@ function stepupVerifyApi(req, body) {
   const action = typeof body.action === "string" ? body.action : "";
   const actor = sessionActor(a.session, req);
   if (!STEPUP_ACTIONS[action]) { auditEvent("stepup-verify-failed", "Step-up verify galat action par roka gaya", actor); return { status: 400, body: { ok: false, error: "Galat request." } }; }
-  if (hitsLimited(stepupVerifyHits, clientIp(req), 30, 15 * 60_000)) { auditEvent("stepup-verify-failed", "Step-up verify rate limit par roka gaya (" + action + ")", actor); return { status: 429, body: { ok: false, error: "Bahut zyada koshishein — baad mein dobara try karein." } }; }
+  if (hitsLimited(stepupVerifyHits, clientIp(req), 30, 15 * 60_000)) { auditEvent("stepup-verify-failed", "Step-up verify rate limit par roka gaya (" + action + ")", actor); return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(stepupVerifyHits, clientIp(req), 30, 15 * 60_000), error: "Bahut zyada koshishein — baad mein dobara try karein." } }; }
   const key = a.session.id + ":" + action, c = stepupOtps.get(key), now = Date.now();
   const code = String(body.otp == null ? "" : body.otp).trim();
   if (!c || c.expires < now) { stepupOtps.delete(key); auditEvent("stepup-verify-failed", "Step-up OTP expire / maujood nahi (" + action + ")", actor); return { status: 400, body: { ok: false, expired: true, error: "Suraksha OTP expire ho gaya — naya OTP bhejein." } }; }
@@ -987,7 +999,7 @@ function stepupVerifyApi(req, body) {
   if (!crypto.timingSafeEqual(sha(code, c.salt), c.hash)) {
     c.tries++;
     auditEvent("stepup-verify-failed", "Step-up OTP galat daala gaya (" + action + ")", actor);
-    if (c.tries >= MAX_TRIES) { stepupOtps.delete(key); return { status: 429, body: { ok: false, attemptsLeft: 0, error: "Bahut galat try — naya suraksha OTP mangaiye" } }; }
+    if (c.tries >= MAX_TRIES) { stepupOtps.delete(key); const st = stepupState.get(key); return { status: 429, body: { ok: false, attemptsLeft: 0, retryInSec: st && st.lastSent ? Math.max(1, Math.ceil((STEPUP_COOLDOWN_MS - (now - st.lastSent)) / 1000)) : 1, error: "Bahut galat try — naya suraksha OTP mangaiye" } }; }
     return { status: 401, body: { ok: false, attemptsLeft: MAX_TRIES - c.tries, error: "Suraksha OTP galat hai (" + (MAX_TRIES - c.tries) + " try baaki)" } };
   }
   stepupOtps.delete(key); // one-time code
@@ -1013,7 +1025,7 @@ function persistOrders() { persistOrdersDurable(); }
 
 /* ---------- public settings store: Admin changes go live for all customers ---------- */
 const SETTINGS_FILE = path.join(__dirname, "data", "settings.json");
-const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "bundles", "bundlesDeleted", "wholesaleOn", "featureStudio"];
+const SETTINGS_KEYS = ["secImg", "prices", "dp", "extra", "madd", "newSecs", "pay", "secOn", "acct", "bank", "coupons", "qr", "music", "soc", "itemImg", "disc", "gift", "rv", "rvd", "wh", "catImg", "del", "sale", "ship", "share", "stock", "sectionState", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "catName", "bundles", "bundlesDeleted", "wholesaleOn", "featureStudio"];
 let serverSettings = { updatedAt: 0, data: {} };
 try { const raw = fs.readFileSync(SETTINGS_FILE, "utf8"); const obj = JSON.parse(raw); if (obj && typeof obj === "object" && obj.data && typeof obj.data === "object") serverSettings = obj; } catch (_) {}
 async function persistSettingsDurable() { const local = writeLocalJson(SETTINGS_FILE, serverSettings, "settings"); if (!redisOn) return local; return redisSet(NK_REDIS.settings, JSON.stringify(serverSettings)); }
@@ -1051,6 +1063,17 @@ function cleanNestedImages(v, depth) {
   for (const k of Object.keys(v)) {
     if ((k === "img" || k === "image" || k === "photo") && typeof v[k] === "string") v[k] = cleanImageValue(v[k]);
     else cleanNestedImages(v[k], depth + 1);
+  }
+  return v;
+}
+/* madd item/category desc: same 1000-char cap + control strip as itemDesc,
+   so an Admin-added item description cannot bypass the itemDesc limit. */
+function capMaddDesc(v, depth) {
+  if (!v || typeof v !== "object" || depth > 12) return v;
+  if (Array.isArray(v)) { v.forEach((x) => capMaddDesc(x, depth + 1)); return v; }
+  for (const k of Object.keys(v)) {
+    if (k === "desc" && typeof v[k] === "string") v[k] = stripControls(v[k], 1000);
+    else capMaddDesc(v[k], depth + 1);
   }
   return v;
 }
@@ -1701,7 +1724,7 @@ function mergeFeatureStudioForSave(prev, picked, baseUpdatedAt, prevUpdatedAt) {
    The stale-save response carries {stale:true, settings:{...merged
    sent keys}} so the client adopts exactly what was stored. */
 const STALE_MAP_KEYS = new Set(["prices", "dp", "itemImg", "catImg", "secImg",
-  "stock", "disc", "del", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "rvd", "secOn", "sectionState"]);
+  "stock", "disc", "del", "itemDesc", "itemHidden", "itemCat", "itemCatByName", "catDeleted", "catName", "rvd", "secOn", "sectionState"]);
 const STALE_OBJECT_KEYS = new Set(["acct", "bank", "ship", "sale", "share",
   "soc", "gift", "wh", "madd"]);
 const STALE_HANDLED_KEYS = new Set(["bundles", "bundlesDeleted",
@@ -1793,7 +1816,8 @@ function pickSettings(input) {
       v = { base: httpsUrlOrBlank(v.base), msg: cleanStr(v.msg, 500) };
     } else if (k === "itemImg" || k === "catImg" || k === "secImg") v = cleanImageMap(v);
     else if (k === "qr") v = cleanImageValue(v);
-    else if (k === "madd" || k === "extra" || k === "newSecs") v = cleanNestedImages(v, 0);
+    else if (k === "madd") v = capMaddDesc(cleanNestedImages(v, 0), 0);
+    else if (k === "extra" || k === "newSecs") v = cleanNestedImages(v, 0);
     else if (k === "music") v = clampNum(v, 0, 100, 15);
     else if (k === "prices" || k === "dp") v = cleanNumberMap(v, 0, 10000000);
     else if (k === "sale" && isPlainObject(v)) v = { ...v, on: v.on === true, pct: clampNum(v.pct, 0, 100, 0), name: cleanStr(v.name, 120) };
@@ -1832,6 +1856,11 @@ function pickSettings(input) {
       if (!isPlainObject(v)) continue;
       const clean = {};
       for (const key of Object.keys(v).slice(0, 2000)) { const nk = stripControls(key, 120).trim(); if (nk && typeof v[key] === "string") { const t = stripControls(v[key], 120).trim(); if (t) clean[nk] = t; } }
+      v = clean;
+    } else if (k === "catName") {
+      if (!isPlainObject(v)) continue;
+      const clean = {};
+      for (const key of Object.keys(v).slice(0, 500)) { const nk = stripControls(key, 120).trim(); if (nk && typeof v[key] === "string") { const t = stripControls(v[key], 60).replace(/\s+/g, " ").trim(); if (t) clean[nk] = t; } }
       v = clean;
     } else if (k === "catDeleted") {
       if (!isPlainObject(v)) continue;
@@ -1902,14 +1931,14 @@ async function saveSettingsApi(req, body) {
   if (!a) return { status: 401, body: { ok: false, error: "Admin login dobara karein" } };
   const rawSettings = body && body.settings;
   if (isPlainObject(rawSettings) && rawSettings.wholesaleOn !== undefined && typeof rawSettings.wholesaleOn !== "boolean")
-    return { status: 400, body: { ok: false, error: "Wholesale on/off galat hai" } };
+    return { status: 400, body: { ok: false, field: "wholesaleOn", key: "wholesaleOn", error: "Wholesale on/off galat hai" } };
   if (isPlainObject(rawSettings) && rawSettings.featureStudio !== undefined) {
     const fv = validateFeatureStudioInput(rawSettings.featureStudio);
-    if (fv.error) return { status: 400, body: { ok: false, error: fv.error } };
+    if (fv.error) return { status: 400, body: { ok: false, field: "featureStudio", key: "featureStudio", error: fv.error } };
   }
   if (isPlainObject(rawSettings) && (rawSettings.bundles !== undefined || rawSettings.bundlesDeleted !== undefined)) {
-    if (rawSettings.bundles !== undefined) { const bv = validateBundlesInput(rawSettings.bundles); if (bv.error) return { status: 400, body: { ok: false, error: bv.error } }; }
-    if (rawSettings.bundlesDeleted !== undefined) { const dv = validateBundlesDeletedInput(rawSettings.bundlesDeleted); if (dv.error) return { status: 400, body: { ok: false, error: dv.error } }; }
+    if (rawSettings.bundles !== undefined) { const bv = validateBundlesInput(rawSettings.bundles); if (bv.error) return { status: 400, body: { ok: false, field: "bundles", key: "bundles", error: bv.error } }; }
+    if (rawSettings.bundlesDeleted !== undefined) { const dv = validateBundlesDeletedInput(rawSettings.bundlesDeleted); if (dv.error) return { status: 400, body: { ok: false, field: "bundlesDeleted", key: "bundlesDeleted", error: dv.error } }; }
   }
   const picked = pickSettings(rawSettings);
   if (!Object.keys(picked).length) return { status: 400, body: { ok: false, error: "Koi setting nahi mili" } };
@@ -1921,13 +1950,19 @@ async function saveSettingsApi(req, body) {
   // stored one by saving acct back; blank incoming = keep existing.
   const prevAcct = (serverSettings.data || {}).acct;
   if (picked.acct && typeof picked.acct === "object" && !picked.acct.ownerEmail && prevAcct && prevAcct.ownerEmail) picked.acct = { ...picked.acct, ownerEmail: prevAcct.ownerEmail };
+  // Same for acct.address: an incoming acct that omits it or sends it blank
+  // (e.g. a client that never loaded it) must not wipe the stored address.
+  if (picked.acct && typeof picked.acct === "object" &&
+      !(typeof picked.acct.address === "string" && picked.acct.address.trim()) &&
+      prevAcct && typeof prevAcct.address === "string" && prevAcct.address.trim())
+    picked.acct = { ...picked.acct, address: prevAcct.address };
   const prev = serverSettings.data || {};
   // Bundles: merge by id with tombstones (see mergeBundlesForSave), so a
   // stale Admin save cannot wipe bundles/prices/photos and a deleted
   // bundle stays deleted. baseUpdatedAt = the settings updatedAt the
   // Admin loaded; it marks fresh vs stale saves.
   const bundleMerge = mergeBundlesForSave(prev, picked, body && body.baseUpdatedAt, serverSettings.updatedAt);
-  if (bundleMerge && bundleMerge.error) return { status: 400, body: { ok: false, error: bundleMerge.error } };
+  if (bundleMerge && bundleMerge.error) return { status: 400, body: { ok: false, field: "bundles", key: "bundles", error: bundleMerge.error } };
   if (bundleMerge) { picked.bundles = bundleMerge.bundles; picked.bundlesDeleted = bundleMerge.bundlesDeleted; }
   // Wholesale visibility: absent = untouched (absent stored = ON). A
   // stale save cannot flip a stored wholesaleOn back.
@@ -1938,7 +1973,7 @@ async function saveSettingsApi(req, body) {
   // mergeFeatureStudioForSave), so a stale save cannot wipe blocks,
   // requests or code blocks, and cannot publish code.
   const fsMerge = mergeFeatureStudioForSave(prev, picked, body && body.baseUpdatedAt, serverSettings.updatedAt);
-  if (fsMerge && fsMerge.error) return { status: 400, body: { ok: false, error: fsMerge.error } };
+  if (fsMerge && fsMerge.error) return { status: 400, body: { ok: false, field: "featureStudio", key: "featureStudio", error: fsMerge.error } };
   if (fsMerge) picked.featureStudio = fsMerge.featureStudio;
   // Categories (madd.cats, app shape {name,desc,img,items:[]}): a save
   // that does not mention cats keeps the stored categories, and a stale
@@ -2631,6 +2666,7 @@ function orderRateLimited(ip) {
   if (arr.length >= 10) return true;
   arr.push(now); ORDER_RATE.set(ip, arr); return false;
 }
+function orderRetryInSec(ip) { return windowRetryInSec(ORDER_RATE.get(ip), 5 * 60 * 1000, 10); }
 function paymentSettings() {
   // Admin-saved pay list is the truth. Before Admin ever saves, the shop's
   // own defaults apply: UPI + bank ON, COD + Razorpay OFF (same as frontend).
@@ -2766,7 +2802,7 @@ function validateOrder(o) {
   return null;
 }
 async function cancelCustomerOrderApi(req, body) {
-  if (orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, error: "Bahut saari koshishein — thoda ruk kar dobara try karein" } };
+  if (orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, retryInSec: orderRetryInSec(clientIp(req)), error: "Bahut saari koshishein — thoda ruk kar dobara try karein" } };
   const id = cleanStr(body && body.id, 40);
   const loginId = cleanStr(body && body.loginId, 24);
   const rec = serverOrders.find((x) => x.id === id);
@@ -2853,7 +2889,7 @@ function stockRestoreForOrder(rec) {
 async function handleOrder(body, req) {
   const o = (body && body.order && typeof body.order === "object") ? body.order : {};
   if (!o || !o.id) return { status: 400, body: { ok: false, error: "Order ID missing" } };
-  if (req && orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, error: "Bahut saare orders — thoda ruk kar dobara try karein" } };
+  if (req && orderRateLimited(clientIp(req))) return { status: 429, body: { ok: false, retryInSec: orderRetryInSec(clientIp(req)), error: "Bahut saare orders — thoda ruk kar dobara try karein" } };
   const bad = validateOrder(o);
   if (bad) return { status: bad.status || 400, body: { ok: false, error: bad.error, duplicateUtr: !!bad.duplicateUtr } };
   // Stage is server-owned: a new order is always "placed", whatever the
@@ -3131,7 +3167,7 @@ function mediaPublicView(m) {
 function posterInWindow(m, n) { return m.kind !== "poster" || ((!m.startsAt || n >= m.startsAt) && (!m.endsAt || n <= m.endsAt)); }
 const mediaHits = new Map(), mediaListHits = new Map();
 function mediaWriteLimited(a) { return hitsLimited(mediaHits, a.session.id, 120, 60 * 60_000); }
-const tooMany = () => ({ status: 429, body: { ok: false, error: "Thoda ruk kar dobara try karein." } });
+const tooMany = (retryInSec) => ({ status: 429, body: { ok: false, retryInSec: Math.max(1, Math.ceil(Number(retryInSec) || 60)), error: "Thoda ruk kar dobara try karein." } });
 function decodePhotoDataUrl(v) {
   // Reuses the strict magic-byte validator (PNG/JPEG/WebP only; SVG/HTML and
   // mislabelled data fail), then enforces the real byte cap.
@@ -3164,7 +3200,7 @@ async function addMediaEntry(req, a, entry, auditType, summary) {
 }
 async function mediaPhotoApi(req, body, kind) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (mediaWriteLimited(a)) return tooMany();
+  if (mediaWriteLimited(a)) return tooMany(hitsRetryInSec(mediaHits, a.session.id, 120, 60 * 60_000));
   const productKey = kind === "poster" ? "" : canonicalProductKey(body && body.productKey);
   if (kind !== "poster" && !productKey) return { status: 400, body: { ok: false, error: "Product key galat hai" } };
   if (kind === "photo" && mediaIndex.filter((m) => m.kind === "photo" && m.productKey === productKey).length >= PHOTOS_PER_PRODUCT)
@@ -3189,7 +3225,7 @@ async function mediaPhotoApi(req, body, kind) {
 }
 async function mediaVideoUrlApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (mediaWriteLimited(a)) return tooMany();
+  if (mediaWriteLimited(a)) return tooMany(hitsRetryInSec(mediaHits, a.session.id, 120, 60 * 60_000));
   const productKey = canonicalProductKey(body && body.productKey);
   const url = safeVideoUrl(body && body.url);
   if (!productKey) return { status: 400, body: { ok: false, error: "Product key galat hai" } };
@@ -3223,7 +3259,7 @@ async function mediaVideoUploadApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
   if (!cloudinaryConfigured()) return { status: 503, body: { ok: false, configured: false, setupRequired: "cloudinary",
     error: "Video upload ke liye Cloudinary setup baki hai (Render Environment: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET). Tab tak HTTPS video link use karein." } };
-  if (mediaWriteLimited(a)) return tooMany();
+  if (mediaWriteLimited(a)) return tooMany(hitsRetryInSec(mediaHits, a.session.id, 120, 60 * 60_000));
   const productKey = canonicalProductKey(body && body.productKey);
   if (!productKey) return { status: 400, body: { ok: false, error: "Product key galat hai" } };
   if (mediaIndex.filter((m) => (m.kind === "video-url" || m.kind === "video") && m.productKey === productKey).length >= VIDEOS_PER_PRODUCT)
@@ -3253,7 +3289,7 @@ async function mediaVideoUploadApi(req, body) {
 }
 function mediaListApi(req, admin) {
   if (admin) { if (!adminSession(req)) return admin401(); }
-  else if (hitsLimited(mediaListHits, clientIp(req), 300, 60_000)) return tooMany();
+  else if (hitsLimited(mediaListHits, clientIp(req), 300, 60_000)) return tooMany(hitsRetryInSec(mediaListHits, clientIp(req), 300, 60_000));
   const n = Date.now();
   const items = mediaIndex.filter((m) => admin || (m.visible && posterInWindow(m, n) && !isProductDeleted(m.productKey)))
     .slice().sort((x, y) => (x.order - y.order) || (x.createdAt - y.createdAt)).map(mediaPublicView);
@@ -3262,7 +3298,7 @@ function mediaListApi(req, admin) {
 }
 async function mediaUpdateApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (mediaWriteLimited(a)) return tooMany();
+  if (mediaWriteLimited(a)) return tooMany(hitsRetryInSec(mediaHits, a.session.id, 120, 60 * 60_000));
   const m = mediaIndex.find((x) => x.id === String((body && body.id) || ""));
   if (!m) return { status: 404, body: { ok: false, error: "Media nahi mila" } };
   const next = { ...m };
@@ -3276,15 +3312,20 @@ async function mediaUpdateApi(req, body) {
     if (next.startsAt && next.endsAt && next.endsAt < next.startsAt) return { status: 400, body: { ok: false, error: "Poster ki tareekh galat hai" } };
   }
   if (m.kind === "video-url" && body.url !== undefined) { const u = safeVideoUrl(body.url); if (!u) return { status: 400, body: { ok: false, error: "Video link https:// se shuru hona chahiye" } }; next.url = u; }
+  const beforeMedia = mediaIndex.map((x) => ({ ...x })); // snapshot incl. other mains
   Object.assign(m, cleanMediaEntry(next) || m);
   if (m.main) unsetOtherMains(m.productKey, m.id);
-  if (!(await persistMediaIndex())) return { status: 503, body: { ok: false, error: "Durable storage abhi available nahi hai." } };
+  if (!(await persistMediaIndex())) {
+    mediaIndex = beforeMedia; // restore entry + every other main flag
+    writeLocalJson(MEDIA_INDEX_FILE, mediaIndex, "media index");
+    return { status: 503, body: { ok: false, error: "Durable storage abhi available nahi hai." } };
+  }
   auditEvent("media-update", "Media update (" + m.kind + (m.productKey ? ", " + m.productKey : "") + ", visible=" + m.visible + ")", sessionActor(a.session, req));
   return { status: 200, body: { ok: true, media: mediaPublicView(m) } };
 }
 async function mediaDeleteApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (mediaWriteLimited(a)) return tooMany();
+  if (mediaWriteLimited(a)) return tooMany(hitsRetryInSec(mediaHits, a.session.id, 120, 60 * 60_000));
   const m = mediaIndex.find((x) => x.id === String((body && body.id) || ""));
   if (!m) return { status: 404, body: { ok: false, error: "Media nahi mila" } };
   mediaIndex = mediaIndex.filter((x) => x.id !== m.id);
@@ -3341,7 +3382,7 @@ function reviewAggregate(rows) {
   return rows.length ? { count: rows.length, average: Math.round(rows.reduce((s, r) => s + r.rating, 0) / rows.length * 10) / 10 } : { count: 0, average: 0 };
 }
 async function reviewSubmitApi(req, body) {
-  if (hitsLimited(reviewHits, clientIp(req), 5, 60 * 60_000)) return tooMany();
+  if (hitsLimited(reviewHits, clientIp(req), 5, 60 * 60_000)) return tooMany(hitsRetryInSec(reviewHits, clientIp(req), 5, 60 * 60_000));
   const productKey = canonicalProductKey(body && body.productKey);
   const rating = Number(body && body.rating);
   const name = cleanReviewText(body && body.name, 60), text = cleanReviewText(body && body.text, 600);
@@ -3361,7 +3402,7 @@ async function reviewSubmitApi(req, body) {
 }
 function reviewListApi(req, url, admin) {
   if (admin) { if (!adminSession(req)) return admin401(); }
-  else if (hitsLimited(reviewListHits, clientIp(req), 300, 60_000)) return tooMany();
+  else if (hitsLimited(reviewListHits, clientIp(req), 300, 60_000)) return tooMany(hitsRetryInSec(reviewListHits, clientIp(req), 300, 60_000));
   const q = url.searchParams.get("product");
   const productKey = q ? canonicalProductKey(q) : "";
   if (q && !productKey) return { status: 400, body: { ok: false, error: "Product galat hai" } };
@@ -3379,9 +3420,14 @@ async function reviewModerateApi(req, body) {
   const r = serverReviews.find((x) => x.id === String((body && body.id) || ""));
   if (!r) return { status: 404, body: { ok: false, error: "Review nahi mila" } };
   if (!["hide", "show", "delete"].includes(action)) return { status: 400, body: { ok: false, error: "Action galat hai" } };
+  const beforeReviews = serverReviews, beforeStatus = r.status;
   if (action === "delete") serverReviews = serverReviews.filter((x) => x.id !== r.id);
   else r.status = action === "hide" ? "hidden" : "visible";
-  if (!(await persistReviews())) return { status: 503, body: { ok: false, error: "Durable storage abhi available nahi hai." } };
+  if (!(await persistReviews())) {
+    serverReviews = beforeReviews; r.status = beforeStatus; // undo delete/hide/show
+    writeLocalJson(REVIEWS_FILE, serverReviews, "reviews");
+    return { status: 503, body: { ok: false, error: "Durable storage abhi available nahi hai." } };
+  }
   auditEvent("review-" + action, "Review " + action + " (" + r.productKey + ")", sessionActor(a.session, req)); // key only, never review text/name
   return { status: 200, body: { ok: true } };
 }
@@ -3438,9 +3484,18 @@ function cleanDeletedMap(v, allowPermanent) {
 }
 function deletedMap() { return cleanDeletedMap((serverSettings.data || {}).del, true); }
 function isProductDeleted(productKey) { return !!productKey && Object.prototype.hasOwnProperty.call(deletedMap(), productKey); }
-function saveDeletedMap(map) {
+async function saveDeletedMap(map) {
+  const beforeDel = (serverSettings.data || {}).del;
   serverSettings = { updatedAt: Date.now(), data: { ...(serverSettings.data || {}), del: map } };
-  persistSettings();
+  if (await persistSettingsDurable()) return true;
+  /* Durable store refused: roll the in-memory del map back (other keys a
+     concurrent save may have changed stay), rewrite the local file to
+     match, and let the caller answer 503 instead of a false success. */
+  const data = { ...(serverSettings.data || {}) };
+  if (beforeDel === undefined) delete data.del; else data.del = beforeDel;
+  serverSettings = { ...serverSettings, data };
+  writeLocalJson(SETTINGS_FILE, serverSettings, "settings");
+  return false;
 }
 function deletedProductRows(map) {
   return Object.keys(map).sort().map((productKey) => ({ productKey, name: map[productKey].name,
@@ -3448,7 +3503,7 @@ function deletedProductRows(map) {
 }
 const productWriteHits = new Map(), deletedListHits = new Map();
 function publicDeletedProductsApi(req) {
-  if (hitsLimited(deletedListHits, clientIp(req), 300, 60_000)) return tooMany();
+  if (hitsLimited(deletedListHits, clientIp(req), 300, 60_000)) return tooMany(hitsRetryInSec(deletedListHits, clientIp(req), 300, 60_000));
   const map = deletedMap(), del = {};
   for (const k of Object.keys(map)) del[k] = 1; // keys only; names/dates stay in Admin
   return { status: 200, body: { ok: true, productKeys: Object.keys(map).sort(), del } };
@@ -3458,9 +3513,9 @@ function adminDeletedProductsApi(req) {
   const map = deletedMap();
   return { status: 200, body: { ok: true, deleted: deletedProductRows(map), del: map } };
 }
-function productDeleteApi(req, body, permanent) {
+async function productDeleteApi(req, body, permanent) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (hitsLimited(productWriteHits, a.session.id, 120, 60 * 60_000)) return tooMany();
+  if (hitsLimited(productWriteHits, a.session.id, 120, 60 * 60_000)) return tooMany(hitsRetryInSec(productWriteHits, a.session.id, 120, 60 * 60_000));
   const productKey = canonicalProductKey(body && body.productKey);
   if (!productKey) return { status: 400, body: { ok: false, error: "Product key galat hai" } };
   const map = deletedMap(), existing = map[productKey];
@@ -3471,7 +3526,8 @@ function productDeleteApi(req, body, permanent) {
   const rec = { deletedAt: existing && existing.deletedAt ? existing.deletedAt : Date.now(),
     name: cleanProductName(body && body.name) || (existing ? existing.name : ""), permanent: permanent === true };
   map[productKey] = rec;
-  saveDeletedMap(map);
+  if (!(await saveDeletedMap(map)))
+    return { status: 503, body: { ok: false, error: "Product delete save nahi hua — server store jawab nahi de raha. Thodi der baad dobara try karein." } };
   const actor = sessionActor(a.session, req);
   const summary = (permanent ? "Product hamesha ke liye delete (tombstone): " : "Product delete kiya: ") + productKey + (rec.name ? " — " + rec.name : "");
   auditEvent(permanent ? "product-permanent-delete" : "product-delete", summary, actor);
@@ -3479,16 +3535,17 @@ function productDeleteApi(req, body, permanent) {
   return { status: 200, body: { ok: true, productKey, deleted: { productKey, ...rec }, tombstone: true, physicalDelete: false,
     note: permanent ? "Item hamesha ke liye site se hata rahega; index-shift se bachne ke liye data physically splice nahi hua." : "Restore se item wapas aa sakta hai." } };
 }
-function productRestoreApi(req, body) {
+async function productRestoreApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (hitsLimited(productWriteHits, a.session.id, 120, 60 * 60_000)) return tooMany();
+  if (hitsLimited(productWriteHits, a.session.id, 120, 60 * 60_000)) return tooMany(hitsRetryInSec(productWriteHits, a.session.id, 120, 60 * 60_000));
   const productKey = canonicalProductKey(body && body.productKey);
   if (!productKey) return { status: 400, body: { ok: false, error: "Product key galat hai" } };
   const map = deletedMap(), existing = map[productKey];
   if (!existing) return { status: 404, body: { ok: false, error: "Ye product deleted list me nahi hai" } };
   if (existing.permanent) return { status: 409, body: { ok: false, permanent: true, error: "Ye product hamesha ke liye delete hai — restore nahi ho sakta" } };
   delete map[productKey];
-  saveDeletedMap(map);
+  if (!(await saveDeletedMap(map)))
+    return { status: 503, body: { ok: false, error: "Product restore save nahi hua — server store jawab nahi de raha. Thodi der baad dobara try karein." } };
   auditEvent("product-restore", "Product restore kiya: " + productKey + (existing.name ? " — " + existing.name : ""), sessionActor(a.session, req));
   return { status: 200, body: { ok: true, productKey } };
 }
@@ -3683,7 +3740,7 @@ function duplicateResponse(kind) {
     : { status: 409, body: { ok: false, duplicate: true, error: "In details se naya account nahi ban sakta — login karein ya password reset karein" } };
 }
 async function customerSignupRequestApi(req, body) {
-  if (hitsLimited(signupHits, clientIp(req), 10, 60 * 60_000)) return tooMany();
+  if (hitsLimited(signupHits, clientIp(req), 10, 60 * 60_000)) return tooMany(hitsRetryInSec(signupHits, clientIp(req), 10, 60 * 60_000));
   const name = cleanCustomerName(body && body.name);
   const username = typeof (body && body.username) === "string" ? body.username.trim().replace(/^@/, "") : "";
   const email = typeof (body && body.email) === "string" ? body.email.trim().toLowerCase() : "";
@@ -3722,7 +3779,7 @@ function newCustomerId() {
   return id;
 }
 async function customerSignupVerifyApi(req, body) {
-  if (hitsLimited(customerVerifyHits, clientIp(req), 30, 15 * 60_000)) return tooMany();
+  if (hitsLimited(customerVerifyHits, clientIp(req), 30, 15 * 60_000)) return tooMany(hitsRetryInSec(customerVerifyHits, clientIp(req), 30, 15 * 60_000));
   const email = typeof (body && body.email) === "string" ? body.email.trim().toLowerCase() : "";
   const pending = pendingSignups.get(email);
   const bad = { status: 400, body: { ok: false, error: "OTP galat hai ya expire ho gaya — naya OTP bhejein." } };
@@ -3749,7 +3806,7 @@ const customerLoginFailures = new Map(); // hash(account|ip) -> {count, locks, l
 const CUSTOMER_LOCK_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 async function customerLoginApi(req, body) {
   const ip = clientIp(req);
-  if (hitsLimited(customerLoginHits, ip, 30, 15 * 60_000)) return tooMany();
+  if (hitsLimited(customerLoginHits, ip, 30, 15 * 60_000)) return tooMany(hitsRetryInSec(customerLoginHits, ip, 30, 15 * 60_000));
   const identifier = typeof (body && (body.identifier !== undefined ? body.identifier : body.loginId)) === "string"
     ? String(body.identifier !== undefined ? body.identifier : body.loginId) : "";
   const password = typeof (body && body.password) === "string" ? body.password : "";
@@ -3807,7 +3864,7 @@ function customerOrdersApi(req) {
 }
 async function customerProfileApi(req, body) {
   const a = customerAuth(req); if (!a) return customer401();
-  if (hitsLimited(customerWriteHits, a.customer.id, 30, 60 * 60_000)) return tooMany();
+  if (hitsLimited(customerWriteHits, a.customer.id, 30, 60 * 60_000)) return tooMany(hitsRetryInSec(customerWriteHits, a.customer.id, 30, 60 * 60_000));
   // Name/username only. Email and phone are login + OTP anchors and are not
   // changeable in this version (that needs its own OTP-verified flow).
   const before = { name: a.customer.name, username: a.customer.username };
@@ -3835,7 +3892,7 @@ function customerLogoutApi(req) {
 
 /* ----- password reset: generic request, one-time hashed OTP ----- */
 async function customerResetRequestApi(req, body) {
-  if (hitsLimited(resetHits, clientIp(req), 10, 15 * 60_000)) return tooMany();
+  if (hitsLimited(resetHits, clientIp(req), 10, 15 * 60_000)) return tooMany(hitsRetryInSec(resetHits, clientIp(req), 10, 15 * 60_000));
   const customer = findCustomerByIdentifier(body && (body.identifier !== undefined ? body.identifier : body.email));
   if (customer && !customerOtpCooldownSec("customer-reset", customer.email))
     await issueCustomerOtp("customer-reset", customer.email, "Nai Kala — Password Reset OTP",
@@ -3844,7 +3901,7 @@ async function customerResetRequestApi(req, body) {
   return { status: 200, body: { ok: true, message: "Agar is details se account hai to OTP registered email par bheja gaya hai." } };
 }
 async function customerResetConfirmApi(req, body) {
-  if (hitsLimited(customerVerifyHits, clientIp(req), 30, 15 * 60_000)) return tooMany();
+  if (hitsLimited(customerVerifyHits, clientIp(req), 30, 15 * 60_000)) return tooMany(hitsRetryInSec(customerVerifyHits, clientIp(req), 30, 15 * 60_000));
   const newPassword = body && (body.newPassword !== undefined ? body.newPassword : body.password);
   if (!validCustomerPassword(newPassword)) return { status: 400, body: { ok: false, error: "Naya password kam se kam 8 akshar ka rakhiye" } };
   const customer = findCustomerByIdentifier(body && (body.identifier !== undefined ? body.identifier : body.email));
@@ -3881,7 +3938,7 @@ async function removeCustomerAccount(customer) {
 }
 async function customerDeleteApi(req, body) {
   const a = customerAuth(req); if (!a) return customer401();
-  if (hitsLimited(customerWriteHits, a.customer.id, 30, 60 * 60_000)) return tooMany();
+  if (hitsLimited(customerWriteHits, a.customer.id, 30, 60 * 60_000)) return tooMany(hitsRetryInSec(customerWriteHits, a.customer.id, 30, 60 * 60_000));
   const password = typeof (body && body.password) === "string" ? body.password : "";
   if (!password || password.length > 128 || !(await verifyCustomerPassword(password, a.customer.passwordHash)))
     return { status: 401, body: { ok: false, error: "Account delete karne ke liye sahi password likhiye" } };
@@ -3894,7 +3951,7 @@ async function customerDeleteApi(req, body) {
 const adminCustomerHits = new Map();
 function adminCustomersApi(req) {
   if (!adminSession(req)) return admin401(); // GET read: never refreshes idle
-  if (hitsLimited(adminCustomerHits, clientIp(req), 120, 60_000)) return tooMany();
+  if (hitsLimited(adminCustomerHits, clientIp(req), 120, 60_000)) return tooMany(hitsRetryInSec(adminCustomerHits, clientIp(req), 120, 60_000));
   const customers = serverCustomers.slice().sort((x, y) => y.createdAt - x.createdAt)
     .map((c) => ({ ...customerView(c), ...customerOrderSummary(c.id) }));
   return { status: 200, body: { ok: true, count: customers.length, customers } };
@@ -4151,7 +4208,7 @@ function saleListApi(req) {
     sales: serverSales.slice().sort(saleSort).map((s) => saleView(s, true, n)) } };
 }
 function salesActiveApi(req) {
-  if (hitsLimited(saleListHits, clientIp(req), 300, 60_000)) return tooMany();
+  if (hitsLimited(saleListHits, clientIp(req), 300, 60_000)) return tooMany(hitsRetryInSec(saleListHits, clientIp(req), 300, 60_000));
   const n = Date.now();
   const rows = serverSales.filter((s) => saleStatus(s, n) === "active" && !s.discount.couponCode)
     .slice().sort(saleSort).map((s) => saleView(s, false, n));
@@ -4159,7 +4216,7 @@ function salesActiveApi(req) {
 }
 function saleValidateCouponApi(req, body) {
   // Tight per-IP limit: this is the one place a code can be guessed at.
-  if (hitsLimited(saleCouponHits, clientIp(req), 20, 15 * 60_000)) return tooMany();
+  if (hitsLimited(saleCouponHits, clientIp(req), 20, 15 * 60_000)) return tooMany(hitsRetryInSec(saleCouponHits, clientIp(req), 20, 15 * 60_000));
   const code = typeof (body && body.code) === "string" ? body.code.trim().toUpperCase() : "";
   const n = Date.now();
   let found = null;
@@ -4176,7 +4233,7 @@ function saleValidateCouponApi(req, body) {
 }
 async function saleCreateApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (saleWriteLimited(a)) return tooMany();
+  if (saleWriteLimited(a)) return tooMany(hitsRetryInSec(saleHits, a.session.id, 120, 60 * 60_000));
   if (serverSales.length >= SALES_CAP) return { status: 409, body: { ok: false, error: "Sale ki seema poori ho gayi hai — kuch purani delete karein" } };
   const input = isPlainObject(body && body.sale) ? body.sale : body;
   const base = { title: { en: "", hi: "" }, description: { en: "", hi: "" }, posterMediaId: "", visible: true, enabled: false,
@@ -4197,7 +4254,7 @@ async function saleCreateApi(req, body) {
 }
 async function saleUpdateApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (saleWriteLimited(a)) return tooMany();
+  if (saleWriteLimited(a)) return tooMany(hitsRetryInSec(saleHits, a.session.id, 120, 60 * 60_000));
   const input = isPlainObject(body && body.sale) ? body.sale : body;
   const id = String((body && body.id) || (input && input.id) || "");
   const at = serverSales.findIndex((s) => s.id === id);
@@ -4229,7 +4286,7 @@ async function saleToggleApi(req, body) {
 }
 async function saleDuplicateApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (saleWriteLimited(a)) return tooMany();
+  if (saleWriteLimited(a)) return tooMany(hitsRetryInSec(saleHits, a.session.id, 120, 60 * 60_000));
   const s = serverSales.find((x) => x.id === String((body && body.id) || ""));
   if (!s) return { status: 404, body: { ok: false, error: "Sale nahi mili" } };
   if (serverSales.length >= SALES_CAP) return { status: 409, body: { ok: false, error: "Sale ki seema poori ho gayi hai — kuch purani delete karein" } };
@@ -4248,7 +4305,7 @@ async function saleDuplicateApi(req, body) {
 }
 async function saleDeleteApi(req, body) {
   const a = adminSession(req, true); if (!a) return admin401();
-  if (saleWriteLimited(a)) return tooMany();
+  if (saleWriteLimited(a)) return tooMany(hitsRetryInSec(saleHits, a.session.id, 120, 60 * 60_000));
   const s = serverSales.find((x) => x.id === String((body && body.id) || ""));
   if (!s) return { status: 404, body: { ok: false, error: "Sale nahi mili" } };
   serverSales = serverSales.filter((x) => x.id !== s.id); // old orders keep their own snapshot
@@ -4391,12 +4448,12 @@ function hmacHexEqual(secret, payload, given) {
 }
 const razorpayHits = new Map();
 function razorpayConfigApi(req) {
-  if (hitsLimited(razorpayHits, clientIp(req), 120, 60_000)) return tooMany();
+  if (hitsLimited(razorpayHits, clientIp(req), 120, 60_000)) return tooMany(hitsRetryInSec(razorpayHits, clientIp(req), 120, 60_000));
   if (!razorpayEnabled()) return { status: 200, body: { ok: true, enabled: false, checkoutReady: false } };
   return { status: 200, body: { ok: true, enabled: true, checkoutReady: false, keyId: RAZORPAY_KEY_ID } }; // public key id only, only when enabled
 }
 function razorpayVerifyApi(req, body) {
-  if (hitsLimited(razorpayHits, clientIp(req), 60, 60_000)) return tooMany();
+  if (hitsLimited(razorpayHits, clientIp(req), 60, 60_000)) return tooMany(hitsRetryInSec(razorpayHits, clientIp(req), 60, 60_000));
   if (!razorpayEnabled()) return { status: 503, body: { ok: false, enabled: false, error: "Razorpay abhi live nahi hai" } };
   const oid = cleanStr(body && body.razorpay_order_id, 80), pid = cleanStr(body && body.razorpay_payment_id, 80);
   if (!/^[A-Za-z0-9_-]{4,80}$/.test(oid) || !/^[A-Za-z0-9_-]{4,80}$/.test(pid)) return { status: 400, body: { ok: false, valid: false } };
@@ -4554,9 +4611,9 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/admin/media/delete") return sendJson(res, await mediaDeleteApi(req, body));
       if (url.pathname === "/api/reviews") return sendJson(res, await reviewSubmitApi(req, body));
       if (url.pathname === "/api/admin/reviews/moderate") return sendJson(res, await reviewModerateApi(req, body));
-      if (url.pathname === "/api/admin/products/delete") return sendJson(res, productDeleteApi(req, body, false));
-      if (url.pathname === "/api/admin/products/restore") return sendJson(res, productRestoreApi(req, body));
-      if (url.pathname === "/api/admin/products/permanent-delete") return sendJson(res, productDeleteApi(req, body, true));
+      if (url.pathname === "/api/admin/products/delete") return sendJson(res, await productDeleteApi(req, body, false));
+      if (url.pathname === "/api/admin/products/restore") return sendJson(res, await productRestoreApi(req, body));
+      if (url.pathname === "/api/admin/products/permanent-delete") return sendJson(res, await productDeleteApi(req, body, true));
       if (url.pathname === "/api/customer/signup/request") return sendJson(res, await customerSignupRequestApi(req, body));
       if (url.pathname === "/api/customer/signup/verify") return sendJson(res, await customerSignupVerifyApi(req, body));
       if (url.pathname === "/api/customer/login") return sendJson(res, await customerLoginApi(req, body));
