@@ -1163,8 +1163,21 @@ window.nkLoadPixel=function(force){
   }catch(_){}
 };
 /* Meta sales-ad events (ViewContent/AddToCart/InitiateCheckout/Purchase) — sirf cookie Accept ke baad, fbq block ho to kuch nahi tootega */
+window.__nkPixelQueue=[];
+window.nkDropPixelQueue=function(){window.__nkPixelQueue=[];};
+window.nkFlushPixelQueue=function(){try{
+  if(window.nkCookieChoiceValue()!=='accepted'){window.__nkPixelQueue=[];return;}
+  if(!window.fbq) window.nkLoadPixel(true);
+  var q=window.__nkPixelQueue||[];window.__nkPixelQueue=[];
+  if(window.fbq) q.forEach(function(it){try{fbq('track',it[0],it[1]||{});}catch(_){}});
+}catch(_){}};
 window.nkPixel=function(ev,params){try{
-  if(window.nkCookieChoiceValue()!=='accepted') return;
+  var choice=window.nkCookieChoiceValue();
+  if(choice!=='accepted'){
+    if(!choice && window.__nkPixelQueue.length<20)
+      window.__nkPixelQueue.push([ev,params||{}]);
+    return;
+  }
   if(!window.fbq) window.nkLoadPixel();
   if(window.fbq) fbq('track',ev,params||{});
 }catch(_){}};
@@ -5821,21 +5834,42 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
       bar.innerHTML = '<button class="nk-cb-x" type="button" aria-label="Close cookie notice">&times;</button>'
         + '<div class="nk-cb-head"><div class="nk-cb-mark"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M24 8c3.2 4 4.8 8 4.8 12 0 5-2 8.6-4.8 10.6C21.2 28.6 19.2 25 19.2 20c0-4 1.6-8 4.8-12Z"/><path d="M9.5 16.5c5 .6 9 2.4 11.8 5.4 3.2 3.4 4.3 7.3 3.7 10.8-3.6.2-7.4-1.2-10.6-4.6-2.8-3-4.4-6.9-4.9-11.6Z"/><path d="M38.5 16.5c-.5 4.7-2.1 8.6-4.9 11.6-3.2 3.4-7 4.8-10.6 4.6-.6-3.5.5-7.4 3.7-10.8 2.8-3 6.8-4.8 11.8-5.4Z"/><path d="M8 35.5c5 3.2 10.4 4.8 16 4.8s11-1.6 16-4.8c-2.2 4.6-7.8 7.2-16 7.2S10.2 40.1 8 35.5Z"/></svg></div>'
         + '<div class="nk-cb-titles"><span>Nai Kala</span><h2>Your Privacy Preferences</h2></div></div>'
-        + '<p>With your consent, Nai Kala will use Meta Pixel to measure website visits and shopping activity, including products viewed, cart, checkout and orders, for our advertisements. Your choice will not affect browsing or ordering.</p>'
+        + '<p>With your consent, Meta Pixel measures ad visits and shopping activity. Your choice will not affect browsing or ordering.</p>'
         + '<div class="nk-cb-links"><a href="#/cookies">Cookie Policy</a><i aria-hidden="true"></i><a href="#/privacy">Privacy Policy</a></div>'
         + '<div class="nk-cb-btns"><button class="nk-cb-ok" type="button">Accept</button>'
         + '<button class="nk-cb-no" type="button">Decline</button></div>';
       document.body.appendChild(bar);
-      var done = function(choice){
-        try{ localStorage.setItem('nkCookieChoice', choice); }catch(_){}
+      var syncH = function(){
+        try{
+          if(!bar.parentNode) return;
+          var hgt = bar.offsetHeight || 0;
+          document.documentElement.style.setProperty('--nk-cookie-h', hgt + 'px');
+          document.documentElement.classList.add('nk-cookie-open');
+        }catch(_){}
+      };
+      syncH();
+      var ro=null;
+      if(window.ResizeObserver){ try{ ro=new ResizeObserver(syncH); ro.observe(bar); }catch(_){} }
+      window.addEventListener('resize', syncH);
+      var cleanup = function(){
+        try{
+          document.documentElement.classList.remove('nk-cookie-open');
+          document.documentElement.style.removeProperty('--nk-cookie-h');
+          window.removeEventListener('resize', syncH);
+          if(ro){ try{ ro.disconnect(); }catch(_){} }
+        }catch(_){}
         if(bar.parentNode) bar.parentNode.removeChild(bar);
       };
-      bar.querySelector('.nk-cb-ok').addEventListener('click', function(){ done('accepted'); try{ if(window.fbq) fbq('consent', 'grant'); else if(window.nkLoadPixel) window.nkLoadPixel(true); }catch(_){} });
+      var done = function(choice){
+        try{ localStorage.setItem('nkCookieChoice', choice); }catch(_){}
+        cleanup();
+      };
+      bar.querySelector('.nk-cb-ok').addEventListener('click', function(){ done('accepted'); try{ if(window.fbq) fbq('consent', 'grant'); if(window.nkFlushPixelQueue) window.nkFlushPixelQueue(); else if(window.nkLoadPixel) window.nkLoadPixel(true); }catch(_){} });
       bar.querySelector('.nk-cb-no').addEventListener('click', function(){
-        try{ if(window.fbq) fbq('consent', 'revoke'); }catch(_){}
+        try{ if(window.fbq) fbq('consent', 'revoke'); if(window.nkDropPixelQueue) window.nkDropPixelQueue(); }catch(_){}
         done('declined');
       });
-      bar.querySelector('.nk-cb-x').addEventListener('click', function(){ if(nkPrevChoice){ if(bar.parentNode) bar.parentNode.removeChild(bar); } else done('dismissed'); });
+      bar.querySelector('.nk-cb-x').addEventListener('click', function(){ if(nkPrevChoice){ cleanup(); } else { try{ if(window.nkDropPixelQueue) window.nkDropPixelQueue(); }catch(_){} done('dismissed'); } });
     }catch(_){}
   }
   window.nkCookiePreferences = function(){ nkCookieBanner(true); };
@@ -5846,8 +5880,8 @@ addEventListener("hashchange",function(){setTimeout(cartBadge,60)});
     try{
       var h2 = (location.hash || '#/');
       var bar2 = document.querySelector('.nk-cookiebar');
-      if(h2.indexOf('#/done') === 0){ if(bar2) bar2.style.display = 'none'; }
-      else if(bar2){ bar2.style.display = ''; }
+      if(h2.indexOf('#/done') === 0){ if(bar2){ bar2.style.display = 'none'; document.documentElement.classList.remove('nk-cookie-open'); } }
+      else if(bar2){ bar2.style.display = ''; document.documentElement.classList.add('nk-cookie-open'); }
       else nkCookieBanner();
     }catch(_){}
   });
@@ -7178,6 +7212,34 @@ body:not(.home) #app section.nk-panel.credit{background:#fff;border-color:#d9a45
 @media(prefers-reduced-motion:reduce){
  .nk-cookiebar{animation:none}
  .nk-cookiebar .nk-cb-btns button{transition:none}
+}
+/* Cookie fix 2026-12-21: compact, above product dialog (z320), below
+   payment (z500); buy bar and page bottom shift above the banner so
+   Add to Cart / Buy Now are never covered. Colours/design unchanged. */
+.nk-cookiebar{z-index:450;padding:13px 16px 13px}
+.nk-cb-head{gap:10px}
+.nk-cb-mark{width:36px;height:41px;border-radius:19px 19px 8px 8px}
+.nk-cb-mark svg{width:24px;height:24px}
+.nk-cb-titles h2{font-size:18px}
+.nk-cookiebar p{margin:7px 2px 0!important;font-size:13px;line-height:1.45}
+.nk-cb-links{margin:6px 2px 10px;font-size:12.5px}
+.nk-cookiebar .nk-cb-btns button{min-height:42px!important;padding:9px 14px;font-size:14px}
+.nk-cookiebar .nk-cb-x{top:9px;right:9px;width:32px;height:32px;min-height:32px!important}
+html.nk-cookie-open body{padding-bottom:calc(70px + var(--nk-cookie-h,0px) + 26px)}
+html.nk-cookie-open .nk-prod-acts{bottom:calc(var(--nk-cookie-h,0px) + 86px)}
+html.nk-cookie-open .rvbox{padding-bottom:calc(96px + var(--nk-cookie-h,0px) + 86px)}
+html.nk-cookie-open .nk-sticky-cta{bottom:calc(var(--nk-cookie-h,0px) + 162px)}
+html.nk-cookie-open #bot{bottom:calc(var(--nk-cookie-h,0px) + 158px)!important}
+@media(max-width:820px){
+ .nk-cookiebar{bottom:calc(78px + env(safe-area-inset-bottom))!important;padding:12px 15px 12px}
+ .nk-cb-titles h2{font-size:17.5px}
+ .nk-cookiebar p{font-size:12.5px}
+}
+@media(min-width:821px){
+ html.nk-cookie-open body{padding-bottom:calc(var(--nk-cookie-h,0px) + 48px)}
+ html.nk-cookie-open .nk-prod-acts{bottom:calc(var(--nk-cookie-h,0px) + 34px)}
+ html.nk-cookie-open .rvbox{padding-bottom:calc(96px + var(--nk-cookie-h,0px) + 34px)}
+ html.nk-cookie-open .nk-sticky-cta{bottom:calc(var(--nk-cookie-h,0px) + 110px)}
 }
 
 /* ===== Wishlist / recently viewed / lightbox / back to top (Look 2) ===== */
