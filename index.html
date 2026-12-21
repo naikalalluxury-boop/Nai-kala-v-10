@@ -1182,9 +1182,50 @@ window.nkPixel=function(ev,params){try{
   if(window.fbq) fbq('track',ev,params||{});
 }catch(_){}};
 window.nkLoadPixel();
-window.nkGoBilling=function(){try{nkPixel('InitiateCheckout',{value:grandT(),currency:'INR',num_items:cartCount(),content_ids:(A.cart||[]).map(function(c){return c.k||c.name;})});}catch(_){}location.hash='#/billing';};
+window.nkGoBilling=function(){try{if(window.nkCount)nkCount('checkout');nkPixel('InitiateCheckout',{value:grandT(),currency:'INR',num_items:cartCount(),content_ids:(A.cart||[]).map(function(c){return c.k||c.name;})});}catch(_){}location.hash='#/billing';};
 /* ViewContent dedupe: route re-render dobara fire na kare — sirf naya page/product ho to fire */
-window.nkVC=function(key,params){try{if(window.__nkLastVC===key)return;window.__nkLastVC=key;nkPixel('ViewContent',params);}catch(_){}};
+window.nkVC=function(key,params){try{if(window.__nkLastVC===key)return;window.__nkLastVC=key;nkPixel('ViewContent',params);if(window.nkCount&&String(key).indexOf('prod|')===0)nkCount('product');}catch(_){}};
+</script>
+<script>
+/* Apna visitor count (2026-12-21): sirf ginti apne server par, Accept ho ya
+   na ho. Naam/number/cookie kuch nahi bheja jata — sirf event ka naam aur
+   source ka ek shabd (facebook/google/whatsapp/instagram/direct/other).
+   Har step ek session me ek hi baar ginta hai. Meta Pixel isse alag hai. */
+(function(){
+  function src(){
+    try{
+      var q=new URLSearchParams(location.search);
+      var u=(q.get('utm_source')||'').toLowerCase();
+      if(/face|fb|meta/.test(u))return'facebook';
+      if(/insta|ig/.test(u))return'instagram';
+      if(/whats|wa/.test(u))return'whatsapp';
+      if(/goog/.test(u))return'google';
+      if(q.get('fbclid'))return'facebook';
+      if(q.get('gclid'))return'google';
+      var r=(document.referrer||'').toLowerCase();
+      if(!r)return'direct';
+      if(r.indexOf(location.host)>=0)return sessionStorage.getItem('nkCountSrc')||'direct';
+      if(/facebook\.|fb\.com|fb\.me/.test(r))return'facebook';
+      if(/instagram\.com/.test(r))return'instagram';
+      if(/whatsapp\.|wa\.me/.test(r))return'whatsapp';
+      if(/google\./.test(r))return'google';
+      return'other';
+    }catch(_){return'direct';}
+  }
+  var S=src();
+  try{ if(!sessionStorage.getItem('nkCountSrc')) sessionStorage.setItem('nkCountSrc',S); else S=sessionStorage.getItem('nkCountSrc'); }catch(_){}
+  window.nkCount=function(ev){
+    try{
+      var k='nkCount_'+ev;
+      if(sessionStorage.getItem(k))return;
+      sessionStorage.setItem(k,'1');
+      var base=String(window.NK_API_BASE||'https://nai-kala-v-10-ap23.onrender.com');
+      fetch(base+'/api/count',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({e:ev,src:S}),keepalive:true}).catch(function(){});
+    }catch(_){}
+  };
+  window.nkCount('visit');
+})();
 </script>
 <!-- End Meta Pixel Code -->
 <style>
@@ -4644,9 +4685,9 @@ function addCart(s,ci,j){
     const minQty=whMoq(s,ci,j);
     if(f)f.qty=Math.max(minQty,(+f.qty||0)+minQty);
     else A.cart.push({k,name:nkItemDisplayName(s,ci,j,x),price:whPrice(s,ci,j),qty:minQty,wh:1});
-    save();badge();nkRefreshCartIfOpen();toast2(`Wholesale: ${x.name} — ${f?f.qty:minQty} pcs cart mein add hue (minimum ${minQty})`);try{nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:whPrice(s,ci,j),currency:'INR'});}catch(_){}return;
+    save();badge();nkRefreshCartIfOpen();toast2(`Wholesale: ${x.name} — ${f?f.qty:minQty} pcs cart mein add hue (minimum ${minQty})`);try{if(window.nkCount)nkCount('cart');nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:whPrice(s,ci,j),currency:'INR'});}catch(_){}return;
   }
-  if(f)f.qty++;else A.cart.push({k,name:nkItemDisplayName(s,ci,j,x),price:retailPrice(s,ci,j),qty:1});try{nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:retailPrice(s,ci,j),currency:'INR'});}catch(_){}
+  if(f)f.qty++;else A.cart.push({k,name:nkItemDisplayName(s,ci,j,x),price:retailPrice(s,ci,j),qty:1});try{if(window.nkCount)nkCount('cart');nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:retailPrice(s,ci,j),currency:'INR'});}catch(_){}
   save();badge();nkRefreshCartIfOpen();const sv=x.p-retailPrice(s,ci,j);toast2(sv>0?"Cart mein add ho gaya — MRP se ₹"+sv+" kam":"Cart mein add ho gaya");
 }
 function cq(i,d){
@@ -4860,7 +4901,7 @@ function addCartG(s,ci,j,id){const cb=$(id),want=cb&&cb.checked&&!whOn(),sel=$(i
 buildMenu();
 renderTierBanner();
 function cartBadge(){try{document.querySelectorAll(".cbadge").forEach(function(b){b.textContent=cartCount()})}catch(_){}}
-function buyNow(s,ci,j){try{if(nkOOS(s,ci,j)){toast2("Out of Stock — ye product abhi available nahi hai");return;}var x=catsOf(s)[ci].items[j],k=s+"|"+ci+"|"+j,f=A.cart.find(function(c){return c.k===k});/* 2026-12-17: Buy Now never wipes an existing cart. It makes sure this design is in the cart (wholesale: at the per-item minimum) and opens the cart with everything else still there. An item already in the cart keeps its chosen quantity. */if(whOn()){var mq=whMoq(s,ci,j);if(f){f.wh=1;if((+f.qty||0)<mq)f.qty=mq}else A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:whPrice(s,ci,j),qty:mq,wh:1})}else if(!f)A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:eff(s,ci,j),qty:1});save();cartBadge();try{nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:eff(s,ci,j),currency:'INR'});}catch(_){}location.hash="#/cart"}catch(_){toast2("Buy Now nahi ho paya — dobara try karein")}}
+function buyNow(s,ci,j){try{if(nkOOS(s,ci,j)){toast2("Out of Stock — ye product abhi available nahi hai");return;}var x=catsOf(s)[ci].items[j],k=s+"|"+ci+"|"+j,f=A.cart.find(function(c){return c.k===k});/* 2026-12-17: Buy Now never wipes an existing cart. It makes sure this design is in the cart (wholesale: at the per-item minimum) and opens the cart with everything else still there. An item already in the cart keeps its chosen quantity. */if(whOn()){var mq=whMoq(s,ci,j);if(f){f.wh=1;if((+f.qty||0)<mq)f.qty=mq}else A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:whPrice(s,ci,j),qty:mq,wh:1})}else if(!f)A.cart.push({k:k,name:nkItemDisplayName(s,ci,j,x),price:eff(s,ci,j),qty:1});save();cartBadge();try{if(window.nkCount)nkCount('cart');nkPixel('AddToCart',{content_ids:[k],content_name:x.name,content_type:'product',value:eff(s,ci,j),currency:'INR'});}catch(_){}location.hash="#/cart"}catch(_){toast2("Buy Now nahi ho paya — dobara try karein")}}
 function nkSearch(f){try{var _inp=f.querySelector("input"),q=(_inp.value||"").trim();if(!q)return false;try{nkSearchRecord(q)}catch(_){} _inp.value="";_inp.blur();nkFlt={q:q,cat:"all",price:"all",off:"all",stock:false,sort:"featured"};if((location.hash||"")==="#/shop")nkShopView();else location.hash="#/shop";return false}catch(_){return false}}
 function catStripHTML(){try{return '<div class="nk-catstrip" role="navigation" aria-label="Categories"><a class="nk-chip" href="#/s/marbles">Sab</a>'+catsOf("marbles").map(function(c,i){return {c:c,i:i}}).filter(function(o){return !nkCatGone("marbles",o.c,o.i)}).map(function(o){return '<a class="nk-chip" href="#/c/marbles/'+o.i+'">'+e(nkCatDisplay(o.c.name))+'</a>'}).join("")+'</div>'}catch(_){return ""}}
 function nkFindBest(name,tag){try{var cs=catsOf("marbles"),out=null;cs.forEach(function(c,ci){c.items.forEach(function(x,j){if(out)return;if(isDelItem("marbles",ci,j))return;if(String(x.name||"").trim().toLowerCase()===name.toLowerCase()&&(!tag||String(x.desc||"").toLowerCase().indexOf(tag)>=0))out={s:"marbles",ci:ci,j:j,x:x}})});return out}catch(_){return null}}
@@ -10371,6 +10412,7 @@ function bundlesView(){
 }
 window.nkBundleAdd=function(id,buy){
   var b=bundleById(String(id||""));
+  if(b&&window.nkCount)nkCount('cart');
   if(!b){toast(L("This bundle is not available right now.","यह बंडल अभी उपलब्ध नहीं है।"));return false}
   try{
     if(typeof whOn==="function"&&whOn()){
