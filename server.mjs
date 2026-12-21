@@ -859,6 +859,82 @@ function auditListApi(req) {
   if (hitsLimited(auditHits, clientIp(req), 120, 60_000)) return { status: 429, body: { ok: false, retryInSec: hitsRetryInSec(auditHits, clientIp(req), 120, 60_000), error: "Thoda ruk kar dobara try karein." } };
   return { status: 200, body: { ok: true, events: auditEvents.slice(0, AUDIT_CAP) } }; // newest first
 }
+
+/* ---------- asli visitor count (2026-12-21) ----------
+   Sirf ginti, koi personal data nahi: naam/number/IP/cookie kuch store
+   nahi hota. Website har session me ek baar visit/product/cart/checkout
+   bhejti hai (Accept ho ya na ho — Meta ko kuch nahi jata, ye sirf apne
+   server ki ginti hai); order server khud ginta hai jab order sach me
+   store ho jaye. Source sirf ek shabd hai (facebook/google/whatsapp/
+   instagram/direct/other) jo website referrer se pehchanti hai.
+   Store: Upstash hash nk:counts:YYYY-MM-DD (IST din), 40 din expiry;
+   Redis na ho to memory + data/counts.json. Purana data wapas nahi aata —
+   ginti jis din ye lagega usi din se shuru hogi. */
+const COUNT_EVENTS = new Set(["visit", "product", "cart", "checkout", "order"]);
+const COUNT_SOURCES = new Set(["facebook", "google", "whatsapp", "instagram", "direct", "other"]);
+const COUNTS_FILE = path.join(__dirname, "data", "counts.json");
+let memCounts = {}; // "YYYY-MM-DD" -> {field: n} (Redis na ho tab)
+try { const o = JSON.parse(fs.readFileSync(COUNTS_FILE, "utf8")); if (o && typeof o === "object") memCounts = o; } catch (_) {}
+function istDateStr(ms) {
+  const d = new Date((ms || Date.now()) + 19800000); // IST = UTC+5:30
+  return d.toISOString().slice(0, 10);
+}
+function countField(e, src) { return e === "visit" ? "visit:" + src : e; }
+async function bumpCount(e, src) {
+  const day = istDateStr(), field = countField(e, src || "direct");
+  if (redisOn) {
+    const key = "nk:counts:" + day;
+    const r = await redisCmdEx("HINCRBY", [key, field, 1], 3000);
+    if (r.ok) { redisCmd("EXPIRE", [key, 40 * 24 * 3600], 3000); return true; }
+    // Redis down: memory me gino taaki Admin me kuch to dikhe (restart par ja sakta hai)
+  }
+  const d = memCounts[day] || (memCounts[day] = {});
+  d[field] = (Number(d[field]) || 0) + 1;
+  // sirf pichhle 40 din rakho
+  const cutoff = istDateStr(Date.now() - 40 * 86400000);
+  for (const k of Object.keys(memCounts)) if (k < cutoff) delete memCounts[k];
+  try { fs.mkdirSync(path.dirname(COUNTS_FILE), { recursive: true }); fs.writeFileSync(COUNTS_FILE, JSON.stringify(memCounts)); } catch (_) {}
+  return true;
+}
+const countHits = new Map();
+async function countApi(req, body) {
+  const e = String((body && body.e) || ""), src = String((body && body.src) || "direct");
+  if (!COUNT_EVENTS.has(e) || e === "order" || !COUNT_SOURCES.has(src))
+    return { status: 400, body: { ok: false } };
+  // Bot/crawler ki ginti nahi (Google/Facebook ke preview bot asli log nahi)
+  if (/bot|crawl|spider|slurp|preview|headless|lighthouse|pingdom|uptime/i.test(String(req.headers["user-agent"] || "")))
+    return { status: 200, body: { ok: true, counted: false } };
+  if (hitsLimited(countHits, clientIp(req) || "unknown", 60, 60_000))
+    return { status: 429, body: { ok: false } };
+  await bumpCount(e, src);
+  return { status: 200, body: { ok: true, counted: true } };
+}
+async function readDayCounts(day) {
+  let raw = null;
+  if (redisOn) {
+    const r = await redisCmdEx("HGETALL", ["nk:counts:" + day], 4000);
+    if (r.ok && Array.isArray(r.result)) {
+      raw = {};
+      for (let i = 0; i + 1 < r.result.length; i += 2) raw[String(r.result[i])] = Number(r.result[i + 1]) || 0;
+    }
+  }
+  if (!raw) raw = memCounts[day] || {};
+  const out = { date: day, visits: 0, product: 0, cart: 0, checkout: 0, order: 0,
+    sources: { facebook: 0, google: 0, whatsapp: 0, instagram: 0, direct: 0, other: 0 } };
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Math.max(0, Number(v) || 0);
+    if (k.startsWith("visit:")) { out.visits += n; const s = k.slice(6); if (s in out.sources) out.sources[s] += n; else out.sources.other += n; }
+    else if (k in out && k !== "date" && k !== "sources") out[k] += n;
+  }
+  return out;
+}
+async function adminCountsApi(req) {
+  if (!adminSession(req)) return admin401(); // GET read: idle timer refresh nahi
+  const days = [];
+  for (let i = 6; i >= 0; i--) days.push(await readDayCounts(istDateStr(Date.now() - i * 86400000)));
+  return { status: 200, body: { ok: true, today: days[6], days } };
+}
+
 const alertSentAt = new Map(); // type -> [timestamps]
 const ALERT_MAX_PER_HOUR = 3;
 async function sendSecurityAlert(type, summary, actor) {
@@ -2903,6 +2979,7 @@ async function handleOrder(body, req) {
   // it is accepted unlinked and the response says accountLinked:false.
   const linked = req && o.tier !== "wholesaler" && o.mid !== "wholesale" ? customerAuth(req) : null; // wholesale stays its own local flow
   if (!(await storeOrder(o, linked ? linked.customer : null))) return { status: 409, body: { ok: false, error: "Ye order pehle se place ho chuka hai", duplicate: true } };
+  bumpCount("order", "direct").catch(() => {}); // asli order ginti (fire-and-forget)
   try { stockDecrementForOrder(o); } catch (e) { console.error("[order " + cleanStr(o.id, 40) + "] stock decrement failed:", e.message); }
   // Client invoiceHtml/customerInvoiceHtml ignored entirely: server text + server PDF only.
   const lines = [];
@@ -4541,6 +4618,7 @@ http.createServer(async (req, res) => {
       if (req.method === "GET" && url.pathname === "/api/admin/me") return sendJson(res, adminMeApi(req));
       if (req.method === "GET" && url.pathname === "/api/admin/sessions") return sendJson(res, listSessionsApi(req));
       if (req.method === "GET" && url.pathname === "/api/admin/audit") return sendJson(res, auditListApi(req));
+      if (req.method === "GET" && url.pathname === "/api/admin/counts") return sendJson(res, await adminCountsApi(req));
       if (req.method === "GET" && url.pathname === "/api/orders") return sendJson(res, listOrders(req));
       if (req.method === "GET" && url.pathname === "/api/settings/meta") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, keys: Object.keys(serverSettings.data) } });
       if (req.method === "GET" && url.pathname === "/api/settings") return sendJson(res, { status: 200, body: { ok: true, updatedAt: serverSettings.updatedAt, settings: publicSettings(req) } });
@@ -4576,7 +4654,7 @@ http.createServer(async (req, res) => {
       if (req.method !== "POST") return sendJson(res, { status: 405, body: { ok: false } });
       if (!sameOrigin(req) && !co) return sendJson(res, { status: 403, body: { ok: false } }); // Origin "null" and unknown origins are rejected
       if (url.pathname === "/api/payments/razorpay/webhook") return sendJson(res, await razorpayWebhookApi(req)); // raw body: HMAC is over exact bytes
-      const BODY_LIMITS = { "/api/admin/open-code": 2000, "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 8000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/refund-sent": 2000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000 };
+      const BODY_LIMITS = { "/api/admin/open-code": 2000, "/api/otp/request": 8000, "/api/otp/verify": 2000, "/api/admin/login/status": 2000, "/api/admin/login/review": 2000, "/api/admin/logout": 2000, "/api/admin/sessions/revoke": 2000, "/api/admin/sessions/revoke-others": 2000, "/api/admin/sessions/revoke-all": 2000, "/api/order": 1000000, "/api/order/cancel-customer": 8000, "/api/order/stage": 1000000, "/api/order/cancel": 1000000, "/api/order/refund-sent": 2000, "/api/order/delete": 2000, "/api/credits/gift-given": 2000, "/api/admin/settings": 5000000, "/api/admin/activity": 2000, "/api/admin/stepup/request": 2000, "/api/admin/stepup/verify": 2000, "/api/admin/media/photo": 800000, "/api/admin/media/poster": 800000, "/api/admin/media/video-url": 4000, "/api/admin/media/video-upload": 22000000, "/api/admin/media/update": 4000, "/api/admin/media/delete": 2000, "/api/reviews": 4000, "/api/admin/reviews/moderate": 2000, "/api/payments/razorpay/verify": 2000, "/api/payments/razorpay/create-order": 4000, "/api/admin/products/delete": 2000, "/api/admin/products/restore": 2000, "/api/admin/products/permanent-delete": 2000, "/api/customer/signup/request": 4000, "/api/customer/signup/verify": 2000, "/api/customer/login": 2000, "/api/customer/logout": 2000, "/api/customer/profile": 2000, "/api/customer/password-reset/request": 2000, "/api/customer/password-reset/confirm": 2000, "/api/customer/delete": 2000, "/api/admin/customers/disable": 2000, "/api/admin/customers/reactivate": 2000, "/api/admin/customers/delete": 2000, "/api/admin/sales/create": 60000, "/api/admin/sales/update": 60000, "/api/admin/sales/delete": 2000, "/api/admin/sales/duplicate": 2000, "/api/admin/sales/toggle": 2000, "/api/sales/validate-coupon": 2000, "/api/count": 500 };
       if (!(url.pathname in BODY_LIMITS)) return sendJson(res, { status: 404, body: { ok: false } });
       if (!/^application\/json\s*(;.*)?$/i.test(String(req.headers["content-type"] || "")))
         return sendJson(res, { status: 415, body: { ok: false, error: "Galat request" } });
@@ -4595,6 +4673,7 @@ http.createServer(async (req, res) => {
       if (url.pathname === "/api/admin/activity") return sendJson(res, await adminActivityApi(req));
       if (url.pathname === "/api/admin/stepup/request") return sendJson(res, await stepupRequestApi(req, body));
       if (url.pathname === "/api/admin/stepup/verify") return sendJson(res, stepupVerifyApi(req, body));
+      if (url.pathname === "/api/count") return sendJson(res, await countApi(req, body));
       if (url.pathname === "/api/order") return sendJson(res, await handleOrder(body, req));
       if (url.pathname === "/api/order/cancel-customer") return sendJson(res, await cancelCustomerOrderApi(req, body));
       if (url.pathname === "/api/order/stage") return sendJson(res, await setOrderStageApi(req, body));
